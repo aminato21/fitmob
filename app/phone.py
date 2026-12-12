@@ -1,4 +1,4 @@
-"""Receive only running summaries from an owner-paired Pulse Commit installation."""
+"""One owner-paired HealthySync upload for workouts and heart rate."""
 from __future__ import annotations
 
 import hashlib
@@ -6,7 +6,7 @@ import json
 import math
 import secrets
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -15,10 +15,8 @@ from starlette.concurrency import run_in_threadpool
 from app.security import require_csrf
 from app import heart_sync, run_parts
 from app.web import templates, _base
-from app.workflow import now
 
 phone_router = APIRouter()
-PHONE_PATH = "/sync/pulse"
 MAX_BODY = 1024 * 1024
 
 
@@ -51,35 +49,27 @@ def numeric(value, limit):
 
 
 def summaries(event):
-    if event["schema_version"] != "1.0" or event["event_type"] != "daily_export":
-        raise ValueError
-    summary = event["summary"]
-    workouts = summary["workouts"]
-    if not isinstance(workouts, list) or len(workouts) > 100:
-        raise ValueError
-    zone = ZoneInfo(summary["timezone"])
-    for workout in workouts:
-        if workout["type"] not in {"outdoor_run", "indoor_run", "running"}:
-            continue
-        start = timestamp(workout["start_date"])
-        end = timestamp(workout["end_date"])
-        local = start.astimezone(zone)
-        if local.year < 2026:
-            continue
-        if end > datetime.now(timezone.utc):
-            raise ValueError
-        elapsed = round(numeric((end - start).total_seconds(), 86400))
-        duration = workout.get("duration_seconds")
-        if duration is None and workout.get("duration_minutes"):
-            duration = 60 * numeric(workout["duration_minutes"], 1440)
-        distance = workout.get("distance_meters")
-        if distance is None and workout.get("distance_km"):
-            distance = 1000 * numeric(workout["distance_km"], 500)
-        if not distance or not elapsed:
+    """Read only running fields from a HealthySync workout, including HealthKit HR statistics."""
+    zone = ZoneInfo(event.get("timezone") or "UTC")
+    for workout in event.get("workouts", []):
+        if workout["activity_type"] != "running":
             continue
         uid = workout["id"]
-        if not isinstance(uid, str) or not 1 <= len(uid) <= 128:
+        if not isinstance(uid, str) or not 1 <= len(uid) <= 256:
             raise ValueError
+        start = datetime.fromisoformat(workout["start_at"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(workout["end_at"].replace("Z", "+00:00"))
+        if start.tzinfo is None or end.tzinfo is None:
+            raise ValueError
+        local = start.astimezone(zone)
+        start = start.astimezone(timezone.utc)
+        distance = workout.get("distance_meters")
+        if local.year < 2026 or not distance or end > datetime.now(timezone.utc):
+            continue
+        elapsed = round(numeric((end - start).total_seconds(), 86400))
+        if not elapsed:
+            continue
+        duration = workout.get("duration_seconds")
         moving = min(elapsed, max(1, round(numeric(duration, elapsed + 60)))) if duration else None
         distance = numeric(distance, 500000)
         detail = dict(name="Apple Health run", type="Run", sport_type="Run",
@@ -87,10 +77,28 @@ def summaries(event):
                       elapsed_time=elapsed, moving_time=moving, distance=distance,
                       average_speed=distance / moving if moving else None,
                       _import_source="phone")
-        for key, field in (("avg_hr", "average_heartrate"), ("max_hr", "max_heartrate")):
-            if workout.get(key) is not None:
-                detail[field] = numeric(workout[key], 300)
-        yield digest(uid), detail
+        metadata = workout.get("metadata") or {}
+        for key, field in (("average_heart_rate_bpm", "average_heartrate"),
+                           ("max_heart_rate_bpm", "max_heartrate")):
+            value = metadata.get(key)
+            if type(value) in (int, float, str):
+                try:
+                    detail[field] = numeric(float(value), 300)
+                except (ValueError, OverflowError):
+                    pass
+        # Match old Apple Health UUIDs even when a sender uses a prefix or different case.
+        yield uid, detail
+
+
+def workout_records(conn, workouts):
+    records = {}
+    for uid, detail in workouts:
+        raw = uid.removeprefix("healthkit:")
+        choices = [digest(item) for item in dict.fromkeys([uid, raw, raw.lower(), raw.upper()])]
+        fingerprint = next((fp for fp in choices if conn.execute(
+            "SELECT 1 FROM phone_runs WHERE fingerprint=?", (fp,)).fetchone()), choices[0])
+        records[fingerprint] = detail
+    return list(records.items())
 
 
 def reconcile(db, conn, records):
@@ -156,21 +164,7 @@ def reconcile(db, conn, records):
     return changed
 
 
-def save(db, token_hash, records):
-    with db.connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if not conn.execute("UPDATE phone_pairing SET last_received=? WHERE token_hash=?",
-                            (now(), token_hash)).rowcount:
-            raise HTTPException(401)
-        changed = reconcile(db,conn,records)
-        if changed:
-            run_parts.auto_join(db,conn)
-            heart_sync.refresh(conn)
-            conn.execute("INSERT INTO import_events(source,created_at) VALUES('phone',?)", (now(),))
-        return len(changed)
-
-
-async def authenticated_body(request: Request, *, heart=False):
+async def authenticated_body(request: Request):
     db = request.app.state.database
     auth = request.headers.get("authorization", "")
     scheme, _, token = auth.partition(" ")
@@ -180,8 +174,7 @@ async def authenticated_body(request: Request, *, heart=False):
         raise HTTPException(401)
     token_hash = digest(token)
     with db.connect() as conn:
-        table = "heart_pairing" if heart else "phone_pairing"
-        row = conn.execute(f"SELECT token_hash FROM {table} WHERE id=1").fetchone()
+        row = conn.execute("SELECT token_hash FROM heart_pairing WHERE id=1").fetchone()
         if not row or not secrets.compare_digest(row[0], token_hash):
             raise HTTPException(401)
     body = bytearray()
@@ -194,35 +187,25 @@ async def authenticated_body(request: Request, *, heart=False):
 
 @phone_router.post(heart_sync.HEART_PATH, include_in_schema=False)
 async def heart_upload(request: Request):
-    db, token_hash, body = await authenticated_body(request, heart=True)
+    db, token_hash, body = await authenticated_body(request)
     return await run_in_threadpool(heart_sync.ingest, db, token_hash, body)
 
 
-@phone_router.post(PHONE_PATH, include_in_schema=False)
-async def receive(request: Request):
-    db, token_hash, body = await authenticated_body(request)
-    try:
-        event = json.loads(body)
-        if event["event_type"] == "test" and event["schema_version"] == "1.0":
-            return {"ok": True}
-        records = list(summaries(event))
-    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, ZoneInfoNotFoundError):
-        raise HTTPException(422, "Invalid Pulse Commit daily export") from None
-    await run_in_threadpool(save, db, token_hash, records)
-    return {"ok": True}
-
-
-def page(request, token=None, heart_token=None):
+def page(request, heart_token=None):
     db = request.app.state.database
     groups = {}
     joined = {}
     with db.connect() as conn:
-        pair = conn.execute("SELECT last_received FROM phone_pairing").fetchone()
-        heart = conn.execute("SELECT last_contact,last_sample FROM heart_pairing").fetchone()
+        heart = conn.execute("SELECT last_contact,last_sample,last_workout FROM heart_pairing").fetchone()
         coverage = conn.execute("""SELECT count(*) AS total,
                     count(coalesce(a.average_heartrate,h.average_heartrate,json_extract(a.detail_json,'$._segment_hr.avg'))) AS with_hr
                     FROM activities a LEFT JOIN activity_health h ON h.activity_id=a.id
                     WHERE a.id IN (SELECT activity_id FROM phone_runs)""").fetchone()
+        recent = conn.execute("""SELECT a.id,a.start_date_local,a.distance_m,
+            coalesce(a.average_heartrate,h.average_heartrate,json_extract(a.detail_json,'$._segment_hr.avg')) AS avg_hr,
+            coalesce(a.max_heartrate,h.max_heartrate,json_extract(a.detail_json,'$._segment_hr.max')) AS peak,
+            h.sample_count AS samples FROM activities a LEFT JOIN activity_health h ON h.activity_id=a.id
+            WHERE a.id IN (SELECT activity_id FROM phone_runs) ORDER BY a.start_date_local DESC LIMIT 10""").fetchall()
         for row in conn.execute("""SELECT p.*, a.detail_json,h.average_heartrate AS health_avg
                    FROM phone_runs p JOIN activities a ON a.id=p.activity_id
                    LEFT JOIN activity_health h ON h.activity_id=a.id WHERE p.activity_id IN
@@ -237,10 +220,9 @@ def page(request, token=None, heart_token=None):
                     linked_hr=row["health_avg"] if current["_selected"] == row["fingerprint"] else None,
                     selected=current["_selected"] == row["fingerprint"]))
     return templates.TemplateResponse(request=request, name="phone.html",
-        context=_base(request, "import", paired=pair, token=token, groups=groups, joined=joined,
+        context=_base(request, "import", groups=groups, joined=joined, recent=recent,
                       heart=heart, heart_token=heart_token, coverage=coverage,
                       backend=str(request.base_url.replace(scheme="https")).rstrip("/"),
-                      endpoint=str(request.url_for("receive").replace(scheme="https")),
                       can_pair=request.app.state.settings.auth_enabled and db.user_count() > 0))
 
 
@@ -256,6 +238,7 @@ def undo_join(request: Request, identity: int):
     with db.connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         run_parts.undo(db,conn,identity)
+        heart_sync.promote(conn, list(heart_sync.windows(conn)))
         heart_sync.refresh(conn)
     return RedirectResponse("/import/phone#parts", status_code=303)
 
@@ -269,7 +252,7 @@ def pair_heart(request: Request):
     with db.connect() as conn:
         conn.execute("""INSERT INTO heart_pairing(id,token_hash) VALUES(1,?)
                         ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,
-                        last_contact=NULL,last_sample=NULL""", (digest(token),))
+                        last_contact=NULL,last_sample=NULL,last_workout=NULL""", (digest(token),))
     return page(request, heart_token=token)
 
 
@@ -280,24 +263,6 @@ def disconnect_heart(request: Request):
         conn.execute("DELETE FROM heart_pairing")
         heart_sync.prune(conn, 2**62, list(heart_sync.windows(conn)))
     return RedirectResponse("/import/phone#heart", status_code=303)
-
-
-@phone_router.post("/import/phone/pair", dependencies=[Depends(require_csrf)])
-def pair_phone(request: Request):
-    db = request.app.state.database
-    if not request.app.state.settings.auth_enabled or not db.user_count():
-        raise HTTPException(403, "Set up the owner login first.")
-    token = secrets.token_urlsafe(32)
-    with db.connect() as conn:
-        conn.execute("INSERT OR REPLACE INTO phone_pairing(id,token_hash) VALUES(1,?)", (digest(token),))
-    return page(request, token)
-
-
-@phone_router.post("/import/phone/disconnect", dependencies=[Depends(require_csrf)])
-def disconnect(request: Request):
-    with request.app.state.database.connect() as conn:
-        conn.execute("DELETE FROM phone_pairing")
-    return RedirectResponse("/import/phone", status_code=303)
 
 
 @phone_router.post("/import/phone/select/{fingerprint}", dependencies=[Depends(require_csrf)])
@@ -313,5 +278,6 @@ def select(request: Request, fingerprint: str):
         conn.execute("UPDATE phone_runs SET pinned=(fingerprint=?) WHERE activity_id=?",
                      (fingerprint, row[0]))
         run_parts.choose(db, conn, row[0])
+        heart_sync.promote(conn, list(heart_sync.windows(conn)))
         heart_sync.refresh(conn)
     return RedirectResponse("/import/phone", status_code=303)

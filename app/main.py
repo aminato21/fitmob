@@ -18,7 +18,7 @@ from app.offline_import import import_strava_zip
 from app.strava import StravaClient, StravaError
 from app.sync import export_from_database, sync_activities
 from app.web import router as web_router
-from app.phone import PHONE_PATH, phone_router
+from app.phone import phone_router
 from app.heart_sync import HEART_PATH, cleanup
 
 
@@ -70,7 +70,7 @@ async def require_login(request: Request, call_next):
     active_database = getattr(request.app.state, "database", database)
     path = request.url.path
     is_public = (
-        (path in (PHONE_PATH, HEART_PATH) and request.method == "POST")
+        (path == HEART_PATH and request.method == "POST")
         or path == "/login"
         or path == "/register"
         or path == "/offline"

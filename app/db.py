@@ -12,8 +12,12 @@ from app.config import Settings
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS heart_pairing (
     id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT NOT NULL,
-    last_contact TEXT, last_sample TEXT
+    last_contact TEXT, last_sample TEXT, last_workout TEXT
 );
+CREATE TABLE IF NOT EXISTS pending_heart (
+    fingerprint BLOB PRIMARY KEY, at_ms INTEGER NOT NULL, bpm REAL NOT NULL, received_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pending_time ON pending_heart(at_ms);
 CREATE TABLE IF NOT EXISTS heart_samples (
     fingerprint BLOB PRIMARY KEY, at_ms INTEGER NOT NULL, bpm REAL NOT NULL
 );
@@ -136,6 +140,10 @@ class Database:
     def initialize(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            if "last_workout" not in {r[1] for r in conn.execute("PRAGMA table_info(heart_pairing)")}:
+                conn.execute("ALTER TABLE heart_pairing ADD COLUMN last_workout TEXT")
+            # The old webhook is retired. Keep all imported recordings and links.
+            conn.execute("DELETE FROM phone_pairing")
             # Lightweight migration support for databases made by older versions.
             existing = {
                 row["name"] for row in conn.execute("PRAGMA table_info(activities)")

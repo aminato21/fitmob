@@ -261,7 +261,7 @@ def build_run_rows(
         max_speed = number(detail.get("max_speed"))
         elevation = number(detail.get("total_elevation_gain"))
         avg_hr = number(detail.get("average_heartrate"))
-        coverage = None
+        coverage = record.get("hr_coverage") if detail.get("_import_source") == "phone" else None
         if avg_hr is None:
             avg_hr = number(health.get("average_heartrate"))
             coverage = record.get("hr_coverage")

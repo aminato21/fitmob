@@ -6,6 +6,7 @@ import json
 import math
 import secrets
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 
@@ -13,6 +14,7 @@ HEART_PATH = "/api/apple-health/sync"
 SOURCE = '["HealthySync"]'
 GRACE_MS = 72 * 3600 * 1000
 MAX_ROWS = 200_000
+MAX_PENDING = 200_000
 
 
 def millis(value):
@@ -69,24 +71,38 @@ def prune(conn, cutoff, runs):
     conn.executemany("INSERT INTO hr_intervals VALUES(?,?)", [(s,e) for _,s,e in runs])
     conn.execute("""DELETE FROM heart_samples WHERE at_ms<? AND NOT EXISTS
                     (SELECT 1 FROM hr_intervals WHERE at_ms>=lo AND at_ms<hi)""", (cutoff,))
+    conn.execute("DELETE FROM pending_heart WHERE received_ms<?", (cutoff,))
+
+
+def promote(conn, runs):
+    # The initial iPhone upload can send all heart-rate batches before workouts.
+    for _, start, end in runs:
+        conn.execute("""INSERT OR IGNORE INTO heart_samples
+                        SELECT fingerprint,at_ms,bpm FROM pending_heart
+                        WHERE at_ms>=? AND at_ms<?""", (start, end))
+        conn.execute("DELETE FROM pending_heart WHERE at_ms>=? AND at_ms<?", (start, end))
 
 
 def cleanup(db):
     with db.connect() as conn:
-        if conn.execute("SELECT 1 FROM heart_samples LIMIT 1").fetchone():
+        if conn.execute("SELECT 1 FROM heart_samples UNION ALL SELECT 1 FROM pending_heart LIMIT 1").fetchone():
             conn.execute("BEGIN IMMEDIATE")
             prune(conn, int(datetime.now(timezone.utc).timestamp()*1000) - GRACE_MS,
                   list(windows(conn)))
 
 
 def parse_batch(event):
+    from app.phone import summaries
     if event["schema_version"] not in (1, 2):
         raise ValueError
     device = event["device_id"]
     if not isinstance(device, str) or not 1 <= len(device) <= 200:
         raise ValueError
-    metrics, removals = event["metrics"], event.get("deletions", [])
-    if not isinstance(metrics, list) or not isinstance(removals, list) or len(metrics)+len(removals)>1000:
+    metrics, removals = event.get("metrics", []), event.get("deletions", [])
+    batches = (metrics, removals, event.get("workouts", []))
+    if not any(k in event for k in ("metrics","workouts","deletions")):
+        raise ValueError
+    if not all(isinstance(arr, list) for arr in batches) or sum(map(len,batches))>1000:
         raise ValueError
 
     def key(item):
@@ -111,13 +127,15 @@ def parse_batch(event):
             continue
         readings[key(item)] = (at, bpm)
     deleted = {key(item) for item in removals if item["kind"] == "metric"}
-    return readings, deleted
+    return readings, deleted, list(summaries(event))
 
 
 def ingest(db, token_hash, data):
+    from app.phone import reconcile, workout_records
+    from app import run_parts
     try:
-        readings, removals = parse_batch(json.loads(data))
-    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError, OSError):
+        readings, removals, workouts = parse_batch(json.loads(data))
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError, OSError, ZoneInfoNotFoundError):
         raise HTTPException(422, "Expected a HealthySync upload.") from None
     clock = datetime.now(timezone.utc)
     now_ms = int(clock.timestamp()*1000)
@@ -128,14 +146,24 @@ def ingest(db, token_hash, data):
         row = conn.execute("SELECT token_hash,last_contact FROM heart_pairing WHERE id=1").fetchone()
         if not row or not secrets.compare_digest(row[0], token_hash):
             raise HTTPException(401)
+        records = workout_records(conn, workouts)
+        changed = reconcile(db, conn, records) if records else set()
+        if changed:
+            run_parts.auto_join(db, conn)
+        if records:
+            conn.execute("UPDATE heart_pairing SET last_workout=? WHERE id=1", (clock.isoformat(),))
+            conn.execute("INSERT INTO import_events(source,created_at) VALUES('phone',?)", (clock.isoformat(),))
         runs = list(windows(conn))
         if not row[1] or millis(row[1]) // 3600000 != now_ms // 3600000:
             prune(conn, cutoff, runs)
+        if changed:
+            promote(conn, runs)
         touched = set()
         for fingerprint in readings.keys() | removals:
             old = conn.execute("SELECT at_ms,bpm FROM heart_samples WHERE fingerprint=?",
                                (fingerprint,)).fetchone()
             if fingerprint in removals:
+                deleted += conn.execute("DELETE FROM pending_heart WHERE fingerprint=?", (fingerprint,)).rowcount
                 if old:
                     conn.execute("DELETE FROM heart_samples WHERE fingerprint=?", (fingerprint,))
                     touched.add(old[0])
@@ -152,16 +180,26 @@ def ingest(db, token_hash, data):
             if at < cutoff and not any(s <= at < e for _,s,e in runs):
                 if old:
                     conn.execute("DELETE FROM heart_samples WHERE fingerprint=?", (fingerprint,))
+                if at >= millis("2025-12-31T00:00:00Z"):
+                    conn.execute("INSERT OR REPLACE INTO pending_heart VALUES (?,?,?,?)",
+                                 (fingerprint, at, bpm, now_ms))
                 continue
+            conn.execute("DELETE FROM pending_heart WHERE fingerprint=?", (fingerprint,))
             conn.execute("INSERT OR REPLACE INTO heart_samples VALUES (?,?,?)",
                          (fingerprint, at, bpm))
             touched.add(at)
             added += 1
-        if added and conn.execute("SELECT count(*) FROM heart_samples").fetchone()[0] > MAX_ROWS:
+        if readings:
+            excess = conn.execute("SELECT count(*) FROM pending_heart").fetchone()[0] - MAX_PENDING
+            if excess > 0:
+                conn.execute("DELETE FROM pending_heart WHERE rowid IN (SELECT rowid FROM pending_heart ORDER BY at_ms LIMIT ?)", (excess,))
+        if (added or changed) and conn.execute("SELECT count(*) FROM heart_samples").fetchone()[0] > MAX_ROWS:
             raise HTTPException(507, "Heart-rate storage limit reached.")
-        if touched:
+        if changed:
+            refresh(conn, runs)
+        elif touched:
             refresh(conn, [w for w in runs if any(w[1] <= at < w[2] for at in touched)])
         conn.execute("""UPDATE heart_pairing SET last_contact=?,
                      last_sample=CASE WHEN ? THEN ? ELSE last_sample END WHERE id=1""",
                      (clock.isoformat(), bool(readings), clock.isoformat()))
-    return dict(ok=True, received=added, duplicates=repeated, deleted=deleted)
+    return dict(ok=True, received=added+len(changed), duplicates=repeated, deleted=deleted)
