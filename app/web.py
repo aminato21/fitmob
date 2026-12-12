@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from app.progress import local_today, weekly_progress, pulse_chart
 from app.ai import deterministic_analysis
 from app.auth import (
     COOKIE_NAME,
@@ -271,16 +272,6 @@ def dashboard(request: Request):
     settings, database, _, rows, _, summary = _data(request)
     preferences = database.get_preferences()
     latest = list(reversed(rows[-3:]))
-    flagged = [
-        row
-        for row in rows
-        if row.get("injury_risk_flag")
-        or row.get("sudden_volume_increase_flag")
-        or row.get("too_many_hard_sessions_flag")
-    ]
-    suggestion = (
-        rows[-1].get("suggested_next_session_type") if rows else "easy_run_walk"
-    )
     training_goal = str(
         preferences.get("training_goal", settings.training_goal)
     )
@@ -310,35 +301,23 @@ def dashboard(request: Request):
         if goal_target_km
         else None
     )
-    current_plan = _plan_context(request)
+    current_plan = _plan_context(request, rows=rows)
     dashboard_session = current_plan["next_session"]
-    today = date.today()
+    today = local_today()
     week_start = today - timedelta(days=today.weekday())
-    week_end = week_start + timedelta(days=6)
     sessions_target = int(
         preferences.get(
             "preferred_sessions_per_week", settings.preferred_sessions_per_week
         )
     )
-    current_week_rows = [row for row in rows if week_start <= row["_date"] <= week_end]
     linked_ids = {item['activity_id'] for item in current_plan['completed_history']}
-    confirmed_this_week = sum(row['id'] in linked_ids for row in current_week_rows)
-    current_week_km = round(
-        sum(float(row.get("distance_km") or 0) for row in current_week_rows), 1
-    )
+    load_weeks = weekly_progress(rows, today, linked_ids)
+    confirmed_this_week = load_weeks[-1]["confirmed"]
     days_since_last_run = (today - rows[-1]["_date"]).days if rows else None
-    recent_week_distances = []
-    for offset in range(1, 5):
-        start = week_start - timedelta(days=7 * offset)
-        end = start + timedelta(days=6)
-        recent_week_distances.append(
-            sum(
-                float(row.get("distance_km") or 0)
-                for row in rows
-                if start <= row["_date"] <= end
-            )
-        )
-    recent_week_average = round(sum(recent_week_distances) / 4, 1)
+    prior_start = week_start - timedelta(weeks=4)
+    recent_week_average = round(sum(
+        row["distance_km"] or 0 for row in rows if prior_start <= row["_date"] < week_start
+    ) / 4, 1)
     latest_risk = bool(
         rows
         and (
@@ -351,7 +330,7 @@ def dashboard(request: Request):
         week_status_class = "return"
         week_guidance = (
             "Your latest imported run is over two weeks old. Upload recent runs "
-            "before judging your current routine; missing uploads do not prove inactivity."
+            "before judging your current routine. Unrecorded runs are unknown."
         )
     elif latest_risk:
         week_status = "Recovery first"
@@ -364,8 +343,8 @@ def dashboard(request: Request):
         week_status = "Target complete"
         week_status_class = "complete"
         week_guidance = (
-            "Your weekly target has confirmed imported runs. Extra running is optional; "
-            "recovery still counts."
+            "Your weekly target has confirmed imported runs. Extra running is optional. "
+            "Recovery still counts."
         )
     else:
         week_status = "Keep it repeatable"
@@ -375,55 +354,15 @@ def dashboard(request: Request):
             "session that disrupts next week."
         )
     week_snapshot = {
-        "date_range": f"{week_start.strftime('%b')} {week_start.day}–{week_end.day}",
-        "sessions": confirmed_this_week,
         "sessions_target": sessions_target,
-        "sessions_remaining": max(0, sessions_target - confirmed_this_week),
-        "distance_km": current_week_km,
         "recent_week_average_km": recent_week_average,
-        "days_since_last_run": days_since_last_run,
-        "last_run_label": (
-            "No runs yet"
-            if days_since_last_run is None
-            else "Today"
-            if days_since_last_run == 0
-            else "Yesterday"
-            if days_since_last_run == 1
-            else f"{days_since_last_run} days ago"
-        ),
         "status": week_status,
         "status_class": week_status_class,
         "guidance": week_guidance,
         "progress_percent": min(
-            100, round(len(current_week_rows) / sessions_target * 100)
+            100, round(confirmed_this_week / sessions_target * 100)
         ),
     }
-    load_weeks = []
-    for offset in range(5, -1, -1):
-        start = week_start - timedelta(days=7 * offset)
-        end = start + timedelta(days=6)
-        distance_km = round(
-            sum(
-                float(row.get("distance_km") or 0)
-                for row in rows
-                if start <= row["_date"] <= end
-            ),
-            1,
-        )
-        load_weeks.append(
-            {
-                "label": f"{start.strftime('%b')} {start.day}",
-                "distance_km": distance_km,
-                "is_current": start == week_start,
-            }
-        )
-    max_load_km = max((item["distance_km"] for item in load_weeks), default=0)
-    for item in load_weeks:
-        item["height_percent"] = (
-            max(5, round(item["distance_km"] / max_load_km * 100))
-            if max_load_km and item["distance_km"]
-            else 0
-        )
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
@@ -432,8 +371,6 @@ def dashboard(request: Request):
             "dashboard",
             summary=summary,
             latest=latest,
-            flagged=flagged[-3:],
-            suggestion=suggestion,
             training_goal_label=goal_labels.get(
                 training_goal, "Build comfortable run/walk fitness"
             ),
@@ -443,12 +380,8 @@ def dashboard(request: Request):
             plan_stale=current_plan["plan_stale"],
             latest_run_date=current_plan["latest_run_date"],
             latest_upload=current_plan["latest_upload"],
-            dashboard_plan_source=current_plan.get("plan_source", "deterministic"),
             week_snapshot=week_snapshot,
             load_weeks=load_weeks,
-            consistency=compute_consistency_score(
-                rows, sessions_target
-            ),
         ),
     )
 
@@ -484,7 +417,7 @@ def import_runs(request: Request, tracks: list[UploadFile] = File(...)):
         context=_base(request, "import", result=result, health_result=None, error=error))
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(require_csrf)])
 def import_upload(
     request: Request,
     archive: UploadFile = File(...),
@@ -595,7 +528,7 @@ def activities(
 
 @router.get("/activity/{activity_id}")
 def activity_detail(request: Request, activity_id: int):
-    settings, _, records, rows, stream_analyses, _ = _data(request)
+    settings, database, records, rows, stream_analyses, _ = _data(request)
     row = next((item for item in rows if item["id"] == activity_id), None)
     record = next(
         (item for item in records if int(item["detail"]["id"]) == activity_id),
@@ -618,6 +551,8 @@ def activity_detail(request: Request, activity_id: int):
             request,
             "activities",
             activity=row,
+            pulse=pulse_chart(database, record),
+            phone_run=record["detail"].get("_import_source") == "phone",
             splits=_split_rows(record["detail"]),
             laps=laps,
             stream=stream_analyses.get(activity_id)
@@ -739,10 +674,10 @@ async def run_analysis_page(request: Request):
     return await create_proposal(request)
 
 
-def _plan_context(request: Request, generated_result=None) -> dict[str, Any]:
+def _plan_context(request: Request, *, rows=None) -> dict[str, Any]:
     from app.plans import plan_state
     settings, database = _state(request)
-    return _base(request, "plan", **plan_state(settings, database))
+    return _base(request, "plan", **plan_state(settings, database, rows=rows))
 
 
 @router.get("/plan")

@@ -197,15 +197,7 @@ def page(request, heart_token=None):
     joined = {}
     with db.connect() as conn:
         heart = conn.execute("SELECT last_contact,last_sample,last_workout FROM heart_pairing").fetchone()
-        coverage = conn.execute("""SELECT count(*) AS total,
-                    count(coalesce(a.average_heartrate,h.average_heartrate,json_extract(a.detail_json,'$._segment_hr.avg'))) AS with_hr
-                    FROM activities a LEFT JOIN activity_health h ON h.activity_id=a.id
-                    WHERE a.id IN (SELECT activity_id FROM phone_runs)""").fetchone()
-        recent = conn.execute("""SELECT a.id,a.start_date_local,a.distance_m,
-            coalesce(a.average_heartrate,h.average_heartrate,json_extract(a.detail_json,'$._segment_hr.avg')) AS avg_hr,
-            coalesce(a.max_heartrate,h.max_heartrate,json_extract(a.detail_json,'$._segment_hr.max')) AS peak,
-            h.sample_count AS samples FROM activities a LEFT JOIN activity_health h ON h.activity_id=a.id
-            WHERE a.id IN (SELECT activity_id FROM phone_runs) ORDER BY a.start_date_local DESC LIMIT 10""").fetchall()
+        phone_ids = {r[0] for r in conn.execute("SELECT DISTINCT activity_id FROM phone_runs")}
         for row in conn.execute("""SELECT p.*, a.detail_json,h.average_heartrate AS health_avg
                    FROM phone_runs p JOIN activities a ON a.id=p.activity_id
                    LEFT JOIN activity_health h ON h.activity_id=a.id WHERE p.activity_id IN
@@ -219,6 +211,12 @@ def page(request, heart_token=None):
                     json.loads(row["detail"]), fingerprint=row["fingerprint"],
                     linked_hr=row["health_avg"] if current["_selected"] == row["fingerprint"] else None,
                     selected=current["_selected"] == row["fingerprint"]))
+    from app.analysis import build_run_rows
+    rows, _ = build_run_rows([r for r in db.all_activities() if r["detail"]["id"] in phone_ids],
+                             request.app.state.settings.with_preferences(db.get_preferences()))
+    coverage = dict(total=len(rows), with_hr=sum(row["average_heartrate"] is not None for row in rows))
+    recent = [dict(row, avg_hr=row["average_heartrate"], peak=row["max_heartrate"],
+                   samples=row["heart_rate_sample_count"]) for row in reversed(rows[-10:])]
     return templates.TemplateResponse(request=request, name="phone.html",
         context=_base(request, "import", groups=groups, joined=joined, recent=recent,
                       heart=heart, heart_token=heart_token, coverage=coverage,

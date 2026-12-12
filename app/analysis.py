@@ -273,6 +273,19 @@ def build_run_rows(
             max_hr_value = number(health.get("max_heartrate"))
         if max_hr_value is None and not health.get("average_heartrate"):
             max_hr_value = detail.get("_segment_hr", {}).get("max")
+        supplement = record.get("supplement")
+        supplemental_source = None
+        if supplement:
+            timed = bool(supplement.get("bins"))
+            if timed:
+                coverage = supplement["coverage"]
+            if avg_hr is None or (timed and (not detail.get("average_heartrate") and
+                    (not health.get("average_heartrate") or record.get("hr_coverage") is not None))):
+                avg_hr = supplement["avg"]
+                supplemental_source = supplement["source"]
+                coverage = supplement["coverage"]
+            if supplement["peak"] is not None:
+                max_hr_value = max(max_hr_value or 0, supplement["peak"])
         gear = detail.get("gear") if isinstance(detail.get("gear"), dict) else {}
         gear_id = detail.get("gear_id")
         streams = analyze_streams(record.get("streams"), settings)
@@ -313,7 +326,7 @@ def build_run_rows(
             "max_heartrate": max_hr_value,
             "hr_coverage_percent": coverage,
             "recording_gap_seconds": detail.get("_gap_seconds"),
-            "heart_rate_source": (
+            "heart_rate_source": supplemental_source or (
                 "phone_workout" if detail.get("_import_source") == "phone" and detail.get("average_heartrate")
                 else "segment_averages" if detail.get("_segment_hr") and not health.get("average_heartrate")
                 else "strava_activity"
@@ -322,7 +335,7 @@ def build_run_rows(
                 if avg_hr is not None
                 else None
             ),
-            "heart_rate_sample_count": health.get("sample_count"),
+            "heart_rate_sample_count": supplement["count"] if supplemental_source else health.get("sample_count"),
             "hr_efficiency_index": None if coverage is not None and coverage < 90 else safe_div(
                 avg_hr, avg_speed * 3.6 if avg_speed is not None else None
             ),

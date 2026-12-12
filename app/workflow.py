@@ -78,6 +78,9 @@ class Workflow:
                             except (TypeError, ValueError):
                                 pass
             contents[table] = rows
+        extras = conn.execute("SELECT * FROM strava_supplements ORDER BY archive_id").fetchall()
+        if extras:
+            contents["strava_supplements"] = [dict(row) for row in extras]
         return hashlib.sha256(json.dumps(contents, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
     @staticmethod

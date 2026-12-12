@@ -29,6 +29,12 @@ CREATE TABLE IF NOT EXISTS phone_runs (
     fingerprint TEXT PRIMARY KEY, activity_id INTEGER NOT NULL REFERENCES activities(id),
     detail TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS strava_supplements (
+    archive_id INTEGER PRIMARY KEY,
+    fingerprint TEXT NOT NULL REFERENCES phone_runs(fingerprint),
+    start_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+    average REAL, peak REAL, samples_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS phone_separate (
     fingerprint TEXT PRIMARY KEY REFERENCES phone_runs(fingerprint)
 );
@@ -517,6 +523,8 @@ class Database:
             ).fetchall()
             health_rows = conn.execute("SELECT * FROM activity_health").fetchall()
             from app import heart_sync
+            from app.archive_hr import supplements
+            extra = supplements(conn)
             sampled = {r["activity_id"] for r in health_rows if r["sources_json"] == heart_sync.SOURCE}
             coverage = {i: heart_sync.coverage(conn, start, end)
                         for i, start, end in heart_sync.windows(conn) if i in sampled} if sampled else {}
@@ -536,6 +544,7 @@ class Database:
                 "laps": json.loads(row["laps_json"]) if row["laps_json"] else None,
                 "health": health_by_id.get(activity_id),
                 "hr_coverage": coverage.get(activity_id),
+                "supplement": extra.get(activity_id),
                 "daily_health": daily_by_date.get(local_date),
                 "checkin": checkin_by_id.get(activity_id),
             })

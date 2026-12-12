@@ -8,6 +8,7 @@ from fastapi.responses import RedirectResponse
 from app.ai import deterministic_analysis, run_ai_analysis
 from app.coach import answer_question
 from app.plans import plan_state
+from app.progress import local_today, weekly_progress
 from app.security import require_csrf
 from app.web import _base, _state, templates
 from app.analysis import build_run_rows
@@ -123,10 +124,13 @@ def coach_page(request: Request, conversation_id: int | None = None):
         raise HTTPException(404, 'Conversation not found.')
     messages = store.messages(conversation_id) if conversation_id else []
     last_question = next((item['content'] for item in reversed(messages) if item['role'] == 'user'), None)
+    rows, _ = build_run_rows(database.all_activities(), settings.with_preferences(database.get_preferences()))
+    comparison = weekly_progress(rows, local_today(), set())[-1]
     return templates.TemplateResponse(request=request, name='coach.html', context=_base(request, 'coach',
+        comparison=comparison,
         conversations=conversations, conversation_id=conversation_id,
         messages=messages, last_question=last_question,
-        request_id=form_id(), key_configured=bool(settings.gemini_api_key), **plan_state(settings, database)))
+        request_id=form_id(), key_configured=bool(settings.gemini_api_key), **plan_state(settings, database, rows=rows)))
 
 
 @router.post('/coach/new', dependencies=csrf)

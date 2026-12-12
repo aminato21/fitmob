@@ -8,12 +8,13 @@ from app.analysis import build_run_rows
 from app.workflow import Workflow
 
 
-def plan_state(settings, database):
+def plan_state(settings, database, *, rows=None):
     store = Workflow(database)
     preferences = database.get_preferences()
     count = int(preferences.get('preferred_sessions_per_week', settings.preferred_sessions_per_week))
     goal = str(preferences.get('training_goal', settings.training_goal))
-    rows, _ = build_run_rows(database.all_activities(), settings.with_preferences(preferences))
+    if rows is None:
+        rows, _ = build_run_rows(database.all_activities(), settings.with_preferences(preferences))
     active = store.active()
     if not active:
         analysis = deterministic_analysis(rows, count, goal).model_dump(mode='json')

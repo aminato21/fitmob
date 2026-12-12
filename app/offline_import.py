@@ -30,7 +30,8 @@ MAX_ARCHIVE_MEMBER_BYTES = 512 * 1024 * 1024
 class ParsedActivity:
     detail: dict[str, Any]
     streams: dict[str, Any] | None = None
-    laps: list[dict[str, Any]] = field(default_factory=list)
+    laps: list[dict[str, Any]] | None = field(default_factory=list)
+    first_sample_ms: int | None = None
 
 
 def _local_name(tag: str) -> str:
@@ -145,6 +146,7 @@ def _sport_type(value: Any) -> str | None:
     mapping = {
         "run": "Run",
         "running": "Run",
+        "course à pied": "Run",
         "trail run": "TrailRun",
         "trailrun": "TrailRun",
         "virtual run": "VirtualRun",
@@ -273,7 +275,8 @@ def _from_points(
     for key, values in optional.items():
         if any(value is not None for value in values):
             streams[key] = _stream(values)
-    return ParsedActivity(detail=detail, streams=streams)
+    origin = start if start.tzinfo else start.replace(tzinfo=timezone.utc)
+    return ParsedActivity(detail=detail, streams=streams, first_sample_ms=round(origin.timestamp()*1000))
 
 
 def _parse_gpx(content: bytes, detail: dict[str, Any]) -> ParsedActivity:
@@ -360,7 +363,7 @@ def _parse_tcx(content: bytes, detail: dict[str, Any]) -> ParsedActivity:
                     "timestamp": _parse_datetime(_child_value(element, "Time")),
                     "distance": _as_float(_child_value(element, "DistanceMeters")),
                     "altitude": _as_float(_child_value(element, "AltitudeMeters")),
-                    "heartrate": _as_float(_child_value(element, "Value")),
+                    "heartrate": _as_float(_nested_value(element, "HeartRateBpm")),
                     "cadence": _as_float(_child_value(element, "Cadence")),
                     "speed": _as_float(_child_value(element, "Speed")),
                     "latlng": [lat, lon] if lat is not None and lon is not None else None,
@@ -540,10 +543,10 @@ def _csv_detail(row: dict[str, Any], settings: Settings) -> dict[str, Any] | Non
         "elev_high": _as_float(_get(row, "Elevation High")),
         "average_speed": avg_speed,
         "max_speed": max_speed,
-        "average_heartrate": _as_float(_get(row, "Average Heart Rate")),
-        "max_heartrate": _as_float(_get(row, "Max Heart Rate")),
+        "average_heartrate": _as_float(_get(row, "Average Heart Rate", "Avg HR", "Fréquence cardiaque moyenne")),
+        "max_heartrate": _as_float(_get(row, "Max Heart Rate", "Max Heart Rate.1", "Fréquence cardiaque max")),
         "average_cadence": _as_float(_get(row, "Average Cadence")),
-        "has_heartrate": _get(row, "Average Heart Rate") not in (None, ""),
+        "has_heartrate": _get(row, "Average Heart Rate", "Avg HR", "Fréquence cardiaque moyenne") not in (None, ""),
         "calories": _as_float(_get(row, "Calories")),
         "commute": _as_bool(
             _get(row, "Commute", "Fallback Column Commute")
@@ -617,40 +620,63 @@ def _find_info(
     return matches[0] if len(matches) == 1 else None
 
 
-def _reconcile_file(database, detail, existing_ids):
-    """Keep the linked phone/file identity when a richer archive arrives."""
+def _store_archive_run(database, parsed, report):
+    """Resolve and write under the same lock as a background phone sync."""
+    from app.archive_hr import match_phone, save_supplement
     from app.phone import overlap
+
+    detail = parsed.detail
     archive_id = detail["id"]
-    if archive_id in existing_ids:
-        return True
     with database.connect() as conn:
-        rows = conn.execute("SELECT detail_json FROM activities WHERE id < 0")
-        candidates = []
-        for record in rows:
-            old = json.loads(record[0])
-            if old.get("_archive_id") == archive_id:
+        conn.execute("BEGIN IMMEDIATE")
+        old = conn.execute("SELECT * FROM activities WHERE id=?", (archive_id,)).fetchone()
+        if old and json.loads(old["detail_json"]).get("_import_source") == "phone":
+            return "ambiguous"
+        if not old:
+            old = conn.execute("SELECT * FROM activities WHERE json_extract(detail_json,'$._archive_id')=?",
+                               (archive_id,)).fetchone()
+            if old:
                 detail.update(id=old["id"], _archive_id=archive_id)
-                return True
-            if old.get("_import_source") in {"phone", "run_file"} or "_archive_id" in old:
-                alternates = conn.execute("SELECT detail FROM phone_runs WHERE activity_id=?", (old["id"],))
-                if overlap(old, detail) or any(overlap(json.loads(item[0]), detail) for item in alternates):
-                    candidates.append(old)
-    if not candidates:
-        return True
-    if len(candidates) != 1:
-        return False
-    old = candidates[0]
-    if old.get("_parts"):
-        return False  # Keep the reversible phone join and its original recordings.
-    duration = detail.get("elapsed_time") or detail.get("moving_time") or 0
-    if "_archive_id" in old or (duration and duration < .95 * (old.get("elapsed_time") or 0)):
-        return False
-    if old.get("_import_source") == "phone":
-        loses_hr = old.get("average_heartrate") and not detail.get("average_heartrate")
-        if not duration or loses_hr or database.phone_selection_pinned(old["id"]):
-            return False
-    detail.update(id=old["id"], _archive_id=archive_id)
-    return True
+        if not old:
+            match = match_phone(conn, parsed)
+            if match is False:
+                return "ambiguous"
+            if match:
+                status = save_supplement(conn, parsed, match)
+                identity, _, selected = match
+                entry = report.setdefault(identity, dict(id=identity, date=selected["start_date_local"][:10],
+                                                          timed=0, summary=0, unchanged=0, kept=0))
+                entry[status] += 1
+                return "supplement" if status in ("timed","summary") else "skipped"
+            candidates = []
+            for row in conn.execute("SELECT * FROM activities WHERE id < 0"):
+                prior = json.loads(row["detail_json"])
+                if (prior.get("_import_source") == "run_file" or "_archive_id" in prior) and overlap(prior,detail):
+                    candidates.append(row)
+            if len(candidates) > 1:
+                return "ambiguous"
+            if candidates:
+                old = candidates[0]
+                prior = json.loads(old["detail_json"])
+                duration = detail.get("elapsed_time") or detail.get("moving_time") or 0
+                if "_archive_id" in prior or (duration and duration < .95 * (prior.get("elapsed_time") or 0)):
+                    return "skipped"
+                detail.update(id=old["id"], _archive_id=archive_id)
+        if old:
+            prior = json.loads(old["detail_json"])
+            for key in ("average_heartrate","max_heartrate","distance","moving_time","elapsed_time"):
+                if detail.get(key) is None and prior.get(key) is not None:
+                    detail[key] = prior[key]
+            if detail.get("average_heartrate"):
+                detail["has_heartrate"] = True
+            # Never attach old HR values to a different time series.
+            if old["streams_json"] and json.loads(old["streams_json"]).get("heartrate") and not (
+                    parsed.streams or {}).get("heartrate"):
+                parsed.streams = None
+            if not parsed.laps and old["laps_json"]:
+                parsed.laps = None
+        database.upsert_activity(detail, parsed.streams, parsed.laps, connection=conn)
+        return "updated" if old else "imported"
 
 
 def import_run_files(files: list[tuple[str, BinaryIO]], settings: Settings, database: Database):
@@ -707,10 +733,11 @@ def import_strava_zip(
     zip_path: str | Path, settings: Settings, database: Database
 ) -> dict[str, Any]:
     database.initialize()
-    imported = updated = skipped = 0
+    counts = dict(imported=0, updated=0, skipped=0, ambiguous=0, supplement=0)
+    matches = {}
     errors: list[str] = []
     seen_files: set[str] = set()
-    existing_ids = database.activity_ids()
+
 
     try:
         archive = zipfile.ZipFile(zip_path)
@@ -767,15 +794,7 @@ def import_strava_zip(
             if parsed.detail.get("id") is None:
                 source = repr(sorted(parsed.detail.items())).encode("utf-8")
                 parsed.detail["id"] = _stable_id(parsed.detail["start_date"], source)
-            if not _reconcile_file(database, parsed.detail, existing_ids):
-                skipped += 1
-                continue
-            database.upsert_activity(parsed.detail, parsed.streams, parsed.laps)
-            if int(parsed.detail["id"]) in existing_ids:
-                updated += 1
-            else:
-                imported += 1
-                existing_ids.add(int(parsed.detail["id"]))
+            counts[_store_archive_run(database, parsed, matches)] += 1
 
         # If activities.csv is absent or omits a file, parse supported track files.
         for info in infos:
@@ -799,17 +818,9 @@ def import_strava_zip(
                     or date_value.year < 2026
                     or parsed.detail.get("sport_type") not in RUN_TYPES
                 ):
-                    skipped += 1
+                    counts["skipped"] += 1
                     continue
-                if not _reconcile_file(database, parsed.detail, existing_ids):
-                    skipped += 1
-                    continue
-                database.upsert_activity(parsed.detail, parsed.streams, parsed.laps)
-                if int(parsed.detail["id"]) in existing_ids:
-                    updated += 1
-                else:
-                    imported += 1
-                    existing_ids.add(int(parsed.detail["id"]))
+                counts[_store_archive_run(database, parsed, matches)] += 1
             except Exception as exc:
                 errors.append(f"{info.filename}: {type(exc).__name__}: {exc}")
 
@@ -821,9 +832,13 @@ def import_strava_zip(
     return {
         "status": "ok",
         "mode": "offline_zip",
-        "activities_imported": imported,
-        "activities_updated": updated,
-        "activities_skipped": skipped,
+        "activities_imported": counts["imported"],
+        "activities_updated": counts["updated"],
+        "activities_skipped": counts["skipped"] + counts["ambiguous"],
+        "ambiguous": counts["ambiguous"],
+        "phone_matches": list(matches.values()),
+        "supplemented": counts["supplement"],
+        "invalid": len(errors),
         "activities_csv_found": csv_info is not None,
         "parse_errors": errors,
         **exports,
