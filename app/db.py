@@ -10,6 +10,14 @@ from app.config import Settings
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS heart_pairing (
+    id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT NOT NULL,
+    last_contact TEXT, last_sample TEXT
+);
+CREATE TABLE IF NOT EXISTS heart_samples (
+    fingerprint BLOB PRIMARY KEY, at_ms INTEGER NOT NULL, bpm REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS heart_time ON heart_samples(at_ms);
 CREATE TABLE IF NOT EXISTS phone_pairing (
     id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT NOT NULL, last_received TEXT
 );

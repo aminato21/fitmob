@@ -13,6 +13,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.security import require_csrf
+from app import heart_sync
 from app.web import templates, _base
 from app.workflow import now
 
@@ -141,12 +142,12 @@ def save(db, token_hash, records):
         for identity in changed:
             choose(db, conn, identity)
         if changed:
+            heart_sync.refresh(conn)
             conn.execute("INSERT INTO import_events(source,created_at) VALUES('phone',?)", (now(),))
         return len(changed)
 
 
-@phone_router.post(PHONE_PATH, include_in_schema=False)
-async def receive(request: Request):
+async def authenticated_body(request: Request, *, heart=False):
     db = request.app.state.database
     auth = request.headers.get("authorization", "")
     scheme, _, token = auth.partition(" ")
@@ -156,7 +157,8 @@ async def receive(request: Request):
         raise HTTPException(401)
     token_hash = digest(token)
     with db.connect() as conn:
-        row = conn.execute("SELECT token_hash FROM phone_pairing WHERE id=1").fetchone()
+        table = "heart_pairing" if heart else "phone_pairing"
+        row = conn.execute(f"SELECT token_hash FROM {table} WHERE id=1").fetchone()
         if not row or not secrets.compare_digest(row[0], token_hash):
             raise HTTPException(401)
     body = bytearray()
@@ -164,6 +166,18 @@ async def receive(request: Request):
         if len(body) + len(chunk) > MAX_BODY:
             raise HTTPException(413)
         body.extend(chunk)
+    return db, token_hash, body
+
+
+@phone_router.post(heart_sync.HEART_PATH, include_in_schema=False)
+async def heart_upload(request: Request):
+    db, token_hash, body = await authenticated_body(request, heart=True)
+    return await run_in_threadpool(heart_sync.ingest, db, token_hash, body)
+
+
+@phone_router.post(PHONE_PATH, include_in_schema=False)
+async def receive(request: Request):
+    db, token_hash, body = await authenticated_body(request)
     try:
         event = json.loads(body)
         if event["event_type"] == "test" and event["schema_version"] == "1.0":
@@ -175,29 +189,61 @@ async def receive(request: Request):
     return {"ok": True}
 
 
-def page(request, token=None):
+def page(request, token=None, heart_token=None):
     db = request.app.state.database
     groups = {}
     with db.connect() as conn:
         pair = conn.execute("SELECT last_received FROM phone_pairing").fetchone()
-        for row in conn.execute("""SELECT p.*, a.detail_json FROM phone_runs p
-                   JOIN activities a ON a.id=p.activity_id WHERE p.activity_id IN
+        heart = conn.execute("SELECT last_contact,last_sample FROM heart_pairing").fetchone()
+        coverage = conn.execute("""SELECT count(*) AS total,
+                    count(coalesce(a.average_heartrate,h.average_heartrate)) AS with_hr
+                    FROM activities a LEFT JOIN activity_health h ON h.activity_id=a.id
+                    WHERE a.id IN (SELECT activity_id FROM phone_runs)""").fetchone()
+        for row in conn.execute("""SELECT p.*, a.detail_json,h.average_heartrate AS health_avg
+                   FROM phone_runs p JOIN activities a ON a.id=p.activity_id
+                   LEFT JOIN activity_health h ON h.activity_id=a.id WHERE p.activity_id IN
                    (SELECT activity_id FROM phone_runs GROUP BY activity_id HAVING count(*)>1)
                    ORDER BY a.start_date_local DESC"""):
             current = json.loads(row["detail_json"])
             if current.get("_import_source") == "phone":
                 groups.setdefault(row["activity_id"], []).append(dict(
                     json.loads(row["detail"]), fingerprint=row["fingerprint"],
+                    linked_hr=row["health_avg"] if current["_selected"] == row["fingerprint"] else None,
                     selected=current["_selected"] == row["fingerprint"]))
     return templates.TemplateResponse(request=request, name="phone.html",
         context=_base(request, "import", paired=pair, token=token, groups=groups,
+                      heart=heart, heart_token=heart_token, coverage=coverage,
+                      backend=str(request.base_url.replace(scheme="https")).rstrip("/"),
                       endpoint=str(request.url_for("receive").replace(scheme="https")),
                       can_pair=request.app.state.settings.auth_enabled and db.user_count() > 0))
 
 
 @phone_router.get("/import/phone")
 def phone(request: Request):
+    heart_sync.cleanup(request.app.state.database)
     return page(request)
+
+
+@phone_router.post("/import/phone/heart/pair", dependencies=[Depends(require_csrf)])
+def pair_heart(request: Request):
+    db = request.app.state.database
+    if not request.app.state.settings.auth_enabled or not db.user_count():
+        raise HTTPException(403)
+    token = secrets.token_urlsafe(32)
+    with db.connect() as conn:
+        conn.execute("""INSERT INTO heart_pairing(id,token_hash) VALUES(1,?)
+                        ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,
+                        last_contact=NULL,last_sample=NULL""", (digest(token),))
+    return page(request, heart_token=token)
+
+
+@phone_router.post("/import/phone/heart/disconnect", dependencies=[Depends(require_csrf)])
+def disconnect_heart(request: Request):
+    db = request.app.state.database
+    with db.connect() as conn:
+        conn.execute("DELETE FROM heart_pairing")
+        heart_sync.prune(conn, 2**62, list(heart_sync.windows(conn)))
+    return RedirectResponse("/import/phone#heart", status_code=303)
 
 
 @phone_router.post("/import/phone/pair", dependencies=[Depends(require_csrf)])
@@ -231,4 +277,5 @@ def select(request: Request, fingerprint: str):
         conn.execute("UPDATE phone_runs SET pinned=(fingerprint=?) WHERE activity_id=?",
                      (fingerprint, row[0]))
         choose(db, conn, row[0])
+        heart_sync.refresh(conn)
     return RedirectResponse("/import/phone", status_code=303)
