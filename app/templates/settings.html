@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Settings · Runstead{% endblock %}
 {% block content %}
-<header class="page-intro editorial-intro"><p class="eyebrow">Your training rules</p><h1>Built around<br>your real week.</h1><p class="muted">Choose what is repeatable now. Change it when life changes.</p></header>
+<header class="page-intro editorial-intro"><p class="eyebrow">Your training rules</p><h1>Make it work for you.</h1><p class="muted">Choose what is repeatable now. Change it when life changes.</p></header>
 {% if saved %}<div class="notice reveal"><strong>Preferences saved.</strong><p>Your active plan stays saved. Review a proposal to use the new preferences.</p><a href="/plan">Review a fresh plan</a></div>{% endif %}
 <form action="/settings" method="post" class="card stack preferences-card reveal"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div><label for="preferred_sessions_per_week">Sessions per week</label><select id="preferred_sessions_per_week" name="preferred_sessions_per_week">{% for value in [1,2,3] %}<option value="{{ value }}" {{ 'selected' if sessions_per_week == value else '' }}>{{ value }} session{{ 's' if value != 1 else '' }}</option>{% endfor %}</select><p class="muted">One is your starting target. Choose between one and three sessions as your routine changes.</p></div>

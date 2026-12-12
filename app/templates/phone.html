@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}iPhone sync · Runstead{% endblock %}
+{% block content %}
+<header class="page-intro editorial-intro"><p class="eyebrow"><a href="/import">Import</a> / iPhone</p><h1>Sync your runs.</h1><p class="muted">Keep Mi Fitness connected to Strava. Send running summaries from Apple Health directly to Runstead.</p></header>
+{% if token %}
+<section class="notice stack"><strong>Copy this token now</strong><p>Paste it only in Pulse Commit’s Bearer token field. It gives permission to send workouts. It won’t be shown again.</p><input aria-label="Pairing token" value="{{ token }}" readonly autocomplete="off"></section>
+{% endif %}
+<section class="card stack">
+<p class="eyebrow">{{ 'Paired' if paired else 'Set up once' }}</p>
+{% if paired %}<p>Last daily delivery · {{ paired.last_received[:16]|replace('T',' ') ~ ' UTC' if paired.last_received else 'Waiting for the first export' }}</p>{% endif %}
+<h2>Connect your iPhone</h2>
+<ol>
+<li>In Mi Fitness, open Profile → Third-party data → Health. Allow workouts and heart rate. Check that a run with distance appears in Apple Health. If needed, use Strava as the writer instead. Enable Runna workouts in Health if you want a backup recording.</li>
+<li>In <a href="https://pulsecommit.app/" rel="noopener noreferrer" target="_blank">Pulse Commit</a>, allow Workouts only. Use Webhook as the only destination. Leave routes and unrelated health data off.</li>
+<li>Use the HTTPS address below and a Bearer token. Send a test, then export a day with a run.</li>
+<li>In Shortcuts, create a daily automation for Pulse Commit’s Export Last Day. Select Webhook only and Run Immediately. Schedule it when your phone is usually unlocked.</li>
+</ol>
+<label>Webhook address<input aria-label="Webhook address" readonly value="{{ endpoint }}"></label>
+{% if can_pair %}
+{% if not token %}<form method="post" action="/import/phone/pair"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="primary">{{ 'Replace token and invalidate the old one' if paired else 'Create pairing token' }}</button></form>{% endif %}
+{% if paired %}<form method="post" action="/import/phone/disconnect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Disconnect phone</button></form>{% endif %}
+{% else %}<p>Pairing requires owner login on the hosted app.</p>{% endif %}
+</section>
+<section class="card stack"><h2>Overlapping recordings</h2>
+<p class="muted">Apple Health summaries arrive without app names. We prefer longer recordings and favor heart rate when lengths are within 5%. Pick one to keep for each run. Heart rate stays with its recording.</p>
+{% for identity, items in groups.items() %}
+<div class="stack"><a href="/activity/{{ identity }}"><strong>{{ items[0].start_date_local[:10] }}</strong></a>
+{% for item in items %}
+<form action="/import/phone/select/{{ item.fingerprint }}" method="post" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><span>{{ item.start_date_local[11:16] }} · {{ (item.distance / 1000)|number(2) }} km · {{ item.elapsed_time|duration }} · {{ (item.average_heartrate|round|int) ~ ' bpm' if item.average_heartrate else 'No HR' }}</span><button class="button secondary" {% if item.selected %}disabled{% endif %}>{{ 'In use' if item.selected else 'Use this recording' }}</button></form>
+{% endfor %}</div>
+{% else %}<p>No overlapping phone recordings yet.</p>{% endfor %}
+<a href="/plan/matches" class="button">Review completed sessions</a></section>
+{% endblock %}

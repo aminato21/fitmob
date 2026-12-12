@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Runs · Runstead{% endblock %}
 {% block content %}
-<header class="page-intro editorial-intro"><p class="eyebrow">{{ current_year }} field log</p><h1>Every run.<br>Every return.</h1><p class="muted">Walking included. Progress is the work you can repeat.</p></header>
+<header class="page-intro editorial-intro"><p class="eyebrow">{{ current_year }} field log</p><h1>Your running log.</h1><p class="muted">Walking included. Progress is the work you can repeat.</p></header>
 <form action="/activities" method="get" class="search-bar reveal">
   <label class="sr-only" for="activity-search">Search runs</label>
   <input id="activity-search" name="q" type="search" value="{{ query }}" placeholder="Search name, date, type…">

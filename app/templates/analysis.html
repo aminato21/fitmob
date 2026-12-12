@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Insights · Runstead{% endblock %}
 {% block content %}
-<p><a href="/coach">Ask your coach a question →</a></p><header class="page-intro editorial-intro"><p class="eyebrow">Your running signal</p><h1>Progress,<br>decoded.</h1><p class="muted">Your effort first. Private routes and raw health samples stay private.</p></header>
+<p><a href="/coach">Ask your coach a question →</a></p><header class="page-intro editorial-intro"><p class="eyebrow">Your running signal</p><h1>Understand your progress.</h1><p class="muted">Your effort first. Private routes and raw health samples stay private.</p></header>
 {% if result %}<div class="notice reveal"><strong>{{ 'Gemini analysis complete' if result.provider_used == 'gemini' else 'Deterministic analysis used' }}</strong><p>Provider: {{ result.provider_used }}{% if result.model %} · {{ result.model }}{% endif %}{% if result.fallback_reason %} · {{ result.fallback_reason }}{% endif %}</p></div>{% endif %}
 {% if result and result.safety_adjustments %}<div class="notice warn reveal"><strong>Local safety guardrails adjusted the AI schedule.</strong><p>{{ result.safety_adjustments|join(' · ') }}</p></div>{% endif %}
 

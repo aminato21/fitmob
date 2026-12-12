@@ -1,11 +1,29 @@
 {% extends "base.html" %}
 {% block title %}Import · Runstead{% endblock %}
 {% block content %}
-<header class="page-intro editorial-intro"><p class="eyebrow">Private data desk</p><h1>Bring the<br>signals together.</h1><p class="muted">Runs from Strava. Recovery from Apple Health. Your raw data stays yours.</p></header>
+<header class="page-intro editorial-intro"><p class="eyebrow">Private data desk</p><h1>Bring your runs in.</h1><p class="muted">Runs from Strava. Recovery from Apple Health. Your raw data stays yours.</p></header>
 {% if error %}<div class="notice danger reveal"><strong>Import did not finish</strong><p>{{ error }}</p></div>{% endif %}
 {% if result %}<div class="notice reveal"><strong>Strava import complete</strong><p>{{ result.activities_imported }} new · {{ result.activities_updated }} updated · {{ result.runs }} total runs</p><a class="button" href="/plan/matches">Review completed sessions</a><p>Nothing is marked complete automatically. Your current plan stays saved until you accept a replacement.</p><a href="/plan">Review a refreshed plan</a></div>{% endif %}
 {% if health_result %}<div class="notice reveal"><strong>Apple Health enrichment complete</strong><p>{{ health_result.daily_records_saved }} daily summaries saved · {{ health_result.activities_enriched }} runs enriched with heart rate.</p></div>{% endif %}
 
+{% if result and (result.activities_skipped or result.invalid) %}<p class="notice">{{ result.activities_skipped }} skipped (overlap or excluded activity) · {{ result.invalid or 0 }} unreadable or unsupported</p>{% endif %}
+<section class="card stack reveal">
+  <p class="eyebrow">Mi Fitness · Runna</p><h2>Daily iPhone sync</h2>
+  <p class="muted">Bring in running summaries through Apple Health. Review overlapping recordings and choose which one to keep.</p>
+  <a class="button" href="/import/phone">Set up or review iPhone sync</a>
+</section>
+<section class="card stack import-source-card strava-source reveal">
+  <div><p class="eyebrow">Quick upload</p><h2>Just the latest runs</h2><p class="muted">On the Strava website, open a run → … → Export Original. Select running files only. Unlabeled GPX tracks count as runs. Existing runs are skipped.</p></div>
+  <form action="/import/runs" method="post" enctype="multipart/form-data" class="stack" data-loading-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="dropzone compact" for="tracks" data-dropzone>
+      <strong>Choose up to 10 runs</strong>
+      <span class="muted" data-file-label>FIT, GPX, TCX or .gz · 8 MiB per run</span>
+      <input id="tracks" name="tracks" type="file" accept=".fit,.gpx,.tcx,.gz" multiple required data-file-input>
+    </label>
+    <button class="primary" type="submit" data-loading-text="Importing runs…">Import runs</button>
+  </form>
+</section>
 <section class="card stack import-source-card strava-source reveal">
   <div><p class="eyebrow">1 · Running activities</p><h2>Strava account archive</h2><p class="muted">Imports FIT, GPX, TCX, splits, laps and activity streams.</p></div>
   <form action="/import" method="post" enctype="multipart/form-data" class="stack" data-loading-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}">

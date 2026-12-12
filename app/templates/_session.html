@@ -1,0 +1,15 @@
+<section class="card session-command" id="next-session" aria-label="Next planned session">
+  <div class="session-label"><span class="pulse-dot" aria-hidden="true"></span><p class="eyebrow">Up next · Session {{ session.position }}</p><span class="session-source">{{ 'Gemini plan' if source == 'gemini' else 'Your saved plan' }}</span></div>
+  <h2>{{ session.session_type|replace('_', ' ')|title }}</h2>
+  <dl class="session-facts">
+    <div><dt>Distance ceiling</dt><dd>{{ session.target_distance_km|number }} <small>km</small></dd></div>
+    <div><dt>Time</dt><dd>{{ session.duration_minutes }} <small>min</small></dd></div>
+    <div><dt>Effort</dt><dd class="effort-value">Comfortable</dd></div>
+  </dl>
+  <div class="walk-callout"><small>Your walk strategy</small><p>{{ session.walk_strategy }}</p></div>
+  {% if expanded %}<div class="session-warmup"><span aria-hidden="true">↗</span><p><strong>Before you start</strong>{{ session.warmup }}</p></div>{% endif %}
+  <div class="session-actions">
+    {% if not expanded %}<a class="button" href="/plan#next-session">View session <span aria-hidden="true">↗</span></a><a class="quiet-link" href="/coach">Ask your coach <span aria-hidden="true">→</span></a>{% else %}<a class="button" href="/plan/matches">Confirm a completed run</a><a class="quiet-link" href="/coach">Ask why this fits <span aria-hidden="true">→</span></a>{% endif %}
+  </div>
+  <details class="session-explanation"><summary>Why this session fits</summary><p>{{ session.focus }}</p><p>{{ session.guidance }}</p></details>
+</section>
