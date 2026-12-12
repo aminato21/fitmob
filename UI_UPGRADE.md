@@ -1,50 +1,36 @@
-# Runstead frontend upgrade — October 1, 2026
+# Runstead · iPhone design review
 
-Status: implemented locally for review. Production deployment and GitHub
-publication of this redesign have not been performed.
+12 December 2026 · Findings refer to the HealthySync release (927616c).
 
-## What changed
+## Audit and decisions
 
-- A single CSS system replaces the accumulated design overrides. Warm neutral
-  surfaces and a restrained green accent work in both light and dark themes.
-- Dashboard puts the next session ahead of import status and plan-review notices.
-  Its distance ceiling, duration, effort and walk strategy stay visible; the
-  longer explanation expands on request.
-- Dashboard and Plan share the same session template. Warm-up and primary actions
-  stay visible on Plan; supporting explanations expand on request. Active-plan
-  progress counts confirmed links only, excluding archived plans. The stage
-  overview distinguishes complete, up next and upcoming stages without repeating
-  all session details. Refresh controls and history use native disclosures.
-- Coach separates user bubbles from coach replies, adds starter questions that
-  fill the input without sending, and shows a character count. New/saved/delete,
-  retry, proposal review, privacy disclosure and local planning remain available.
-  Older messages collapse above the latest exchange, and a shortcut jumps to
-  the question box. All saved messages remain accessible.
-- Mobile uses normal document scrolling, a fixed bottom navigation bar and safe
-  area padding. Desktop uses header navigation and two-column session summaries.
-  Only the current navigation destination receives an active highlight.
-- Supporting run, import, settings, insight, authentication and offline screens
-  use the same tokens. Theme controls and browser theme colors match the palette.
-- Phone form fields use 16-pixel text to avoid focus zoom. Loading controls reset
-  when returning through the browser's Back navigation cache.
-- Public CSS/JS URLs include version 20 and the public shell cache advances to
-  v20, preventing old cached styles from being mixed with new templates.
+- app/templates/base.html:2 and app/static/app.js:3 force dark mode on first use. Start with the device scheme and preserve an explicit override. Let the interface load even when storage is blocked.
+- app/static/manifest.json:9 locks orientation. app/static/app.css:349 and :353 omit horizontal safe areas. Allow both orientations and reserve the space occupied by navigation when focusing a control.
+- app/templates/dashboard.html:4 and settings.html:4 put general encouragement ahead of actions. Lead with the next session and give phone sync a direct route. ZIP import stays available.
+- app/templates/activities.html:16 skips heading levels. activity.html:12 hides the heart-rate section entirely for missing samples. Keep the same metric order across runs and provide a path to investigate gaps.
+- app/templates/coach.html:7 and phone.html:29 expose destructive controls on one tap. Confirm deletion, replacement and disconnect. proposal.html:5 offers acceptance before the actual plan. Place that decision after the review.
+- app/static/app.js:198 only gives precise chart values to pointer users. Offer text equivalents and remove the scroll-triggered reveals.
+- app/static/offline.html:17 assumes a local server. Explain how to reconnect on Fly.
 
-No database schema, generation provider, billing, authentication rules or plan
-acceptance/completion behavior changed. No new dependencies were added.
+## Direction
+
+Use the curves of the Runstead mark as track lanes in a sunrise illustration. A compact, heavy Avenir Next or system display face gives the session its hierarchy. Native system text and tabular numerals keep logs legible. Core colors are midnight #0a1733, cloud #f4f7fc, white #ffffff, blue #174dcc, aqua #41e5db and sunrise #ff693f. Orange carries the artwork, blue carries actions. Preserve the existing Home Screen icon.
+
+    Runstead                     Sync  Theme
+    Next session            [track at sunrise]
+    Distance limit     Time       Effort
+    Walk strategy
+    View session                  Ask coach
+    Weekly goal             Confirm a run
+    Recent runs, trend, goal and import dates
+    Home      Runs      Plan      Coach     More
+
+The illustration could crowd longer titles, so it gets a dedicated area and stays decorative. Keep guidance visible without forcing the user to open every stage. Reflow dense lists and controls on narrow screens. Reserve color-independent text for status, coverage, effort and confirmation. Use a two-column layout only where widths allow it.
 
 ## Verification
 
-All 63 tests passed with an isolated temporary directory, including active-plan
-progress after a replacement and undoing a link. Browser checks
-used synthetic local records with Gemini disabled. Dashboard, Plan, Coach, Runs,
-Import, Settings, Insights, activity details and matching were checked at narrow
-320-pixel width without horizontal overflow. Mobile views were also checked at
-390 pixels, and Dashboard at 1040 pixels. Both themes were reviewed. Starter
-questions, the 2,000-character bound, plan stages and completion history controls
-were exercised in the browser. These are browser viewport checks; physical
-iPhone Safari testing is still needed.
-
-The local preview is available at http://127.0.0.1:8765/dashboard while the
-development server is running. Screenshots and a UI-only patch are delivered
-beside the source archive in the workspace outputs directory.
+- All 85 Python tests passed. Regression assertions check the dashboard title, link to phone sync, initial progress, and the position and uniqueness of the acceptance control.
+- Exercised WebKit and Edge at 320, 375, 390, 430, 844 and 1280 CSS pixels. Checked 150% root text size at 390 pixels. Inspected both themes and keyboard focus on the main flows.
+- Automated axe-core checks for the tested WCAG A/AA rules found no violations on the 11 main routes in either theme. Physical iPhone, VoiceOver and real background sync remain device checks.
+- WebKit exercised ZIP reimport, undo and confirmation, next session, a coach question with the provider offline, local proposal review and acceptance, and theme persistence. All writes used a synthetic local database.
+- Weekly progress now uses confirmed links. The separate imported distance includes runs awaiting review. No database migration or new service is needed.
