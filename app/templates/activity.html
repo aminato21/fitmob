@@ -9,7 +9,7 @@
   <div class="card stat-card blue reveal"><strong class="stat-value">{{ activity.estimated_walk_break_count if activity.estimated_walk_break_count is not none else '—' }}</strong><span class="stat-label">Estimated walks</span></div>
 </section>
 
-{% if activity.recording_gap_seconds is not none or activity.hr_coverage_percent is not none %}
+{% if activity.recording_gap_seconds is not none or activity.hr_coverage_percent is not none or activity.average_heartrate is not none or activity.max_heartrate is not none %}
 <section class="card stack">
 {% if activity.recording_gap_seconds is not none %}
 <p class="eyebrow">Interrupted run</p>
@@ -17,11 +17,16 @@
 <p>Distance includes only recorded parts. No distance was added for gaps.</p>
 <a href="/import/phone#parts">Review or undo join</a>
 {% endif %}
+<p class="eyebrow">Exercise heart rate</p>
+{% if activity.max_heartrate is not none %}<span>Peak · {{ activity.max_heartrate|number(0) }} bpm</span>{% endif %}
 {% if activity.hr_coverage_percent is not none %}
 <h2>{{ activity.average_heartrate|number(0) }} bpm · {{ activity.hr_coverage_percent }}% coverage</h2>
 <progress aria-label="Heart rate coverage" value="{{ activity.hr_coverage_percent }}" max="100"></progress>
-<p class="muted">{% if activity.heart_rate_source == 'segment_averages' %}Estimated from recorded parts, weighted by their duration. Coverage counts time in parts reporting heart rate.{% else %}Average of {{ activity.heart_rate_sample_count }} readings. Coverage estimates the share of elapsed time in 30-second intervals with readings.{% endif %} Missing heart rates are never filled in.</p>
-{% else %}{% if activity.average_heartrate is none %}<p class="muted">No heart-rate readings received for this run yet.</p>{% endif %}
+<p class="muted">{% if activity.heart_rate_source == 'segment_averages' %}Estimated from recorded parts, weighted by their duration. Coverage counts time in parts reporting heart rate.{% else %}{% if activity.heart_rate_source == 'phone_workout' %}Workout average · {{ activity.heart_rate_sample_count }} readings available.{% else %}Average of {{ activity.heart_rate_sample_count }} readings.{% endif %} Coverage estimates the share of elapsed time in 30-second intervals with readings.{% endif %} Missing heart rates are never filled in.</p>
+{% elif activity.average_heartrate is not none %}
+<h2>{{ activity.average_heartrate|number(0) }} bpm average</h2>
+<p class="muted">Workout summary · individual coverage unknown</p>
+{% else %}<p class="muted">No average heart rate received for this run yet.</p>
 {% endif %}
 </section>
 {% endif %}

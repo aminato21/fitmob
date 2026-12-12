@@ -1,53 +1,47 @@
 {% extends "base.html" %}
 {% block title %}iPhone sync · Runstead{% endblock %}
 {% block content %}
-<header class="page-intro editorial-intro"><p class="eyebrow"><a href="/import">Import</a> / iPhone</p><h1>Sync your runs.</h1><p class="muted">Keep Mi Fitness connected to Strava. Send running summaries from Apple Health directly to Runstead.</p></header>
+<header class="page-intro editorial-intro"><p class="eyebrow"><a href="/import">Import</a> / iPhone</p><h1>iPhone sync</h1><p class="muted">One HealthySync connection for runs and heart rate.</p></header>
 <section class="card stack" id="heart">
-<p class="eyebrow">Apple Health · Heart rate</p>
-<h2>{{ coverage.with_hr }} of {{ coverage.total }} runs have heart rate</h2>
+<p class="eyebrow">HealthySync · {{ 'Connected' if heart and heart.last_contact else 'Setup' }}</p>
 {% if heart_token %}
 <div class="notice stack"><strong>Copy your HealthySync token now</strong>
 <input aria-label="HealthySync token" value="{{ heart_token }}" readonly autocomplete="off">
-<p>Paste the token into HealthySync’s Auth token field. It appears only once. Your Pulse Commit connection stays unchanged.</p></div>
+<p>Paste it into Auth token. This upload-only token appears once.</p></div>
 {% endif %}
+<h2>{{ coverage.with_hr }} of {{ coverage.total }} runs have heart rate</h2>
+{% if coverage.total %}<progress aria-label="Phone runs with heart rate" value="{{ coverage.with_hr }}" max="{{ coverage.total }}"></progress>{% endif %}
 {% if heart %}
-<p>{{ 'Connected' if heart.last_contact else 'Waiting for Save and Test' }} · {{ 'Last heart-rate batch ' ~ heart.last_sample[:16]|replace('T',' ') ~ ' UTC' if heart.last_sample else 'No heart-rate samples received yet' }}</p>
+<div class="facts">
+<span>Running workouts · {{ heart.last_workout[:16]|replace('T',' ') ~ ' UTC' if heart.last_workout else 'Waiting' }}</span>
+<span>Individual readings · {{ heart.last_sample[:16]|replace('T',' ') ~ ' UTC' if heart.last_sample else 'Waiting' }}</span>
+</div>
+{% if heart.last_contact and not heart.last_workout and not heart.last_sample %}<p>Connection tested. No runs or readings have arrived yet.</p>{% endif %}
 {% endif %}
-<p>Keep Pulse Commit for runs. Add the free <a href="https://apps.apple.com/app/id6776575569" target="_blank" rel="noopener noreferrer">HealthySync app</a> for separate watch readings.</p>
-<details {% if not heart or not heart.last_sample %}open{% endif %}><summary>Connect HealthySync</summary>
+<details {% if not heart or not heart.last_sample or not heart.last_workout %}open{% endif %}><summary>Connect HealthySync</summary>
 <ol>
-<li>Choose <strong>My own backend</strong> in HealthySync. Paste this address without adding a path.</li>
-<li>Create a heart-rate token here, paste it into <strong>Auth token</strong> and tap <strong>Save and Test</strong>.</li>
-<li>Select <strong>Heart rate</strong> only. Leave routes and all other categories off. Allow reading Heart Rate in Apple Health.</li>
-<li>Tap <strong>Keep Screen On &amp; Sync</strong> for your first import. Leave background sync on for future runs. Come back here to check coverage.</li>
+<li>Allow Mi Fitness to write workouts and heart rate to Apple Health. Enable completed workout sharing from Runna for the continuous recording.</li>
+<li>Install <a href="https://apps.apple.com/app/id6776575569" target="_blank" rel="noopener noreferrer">HealthySync</a>. Choose <strong>My own backend</strong> and enter the URL below.</li>
+<li>Paste your Runstead token into <strong>Auth token</strong> and tap <strong>Save and Test</strong>.</li>
+<li>Select only <strong>Workouts</strong> and <strong>Heart rate</strong>. Allow Apple Health read access to both. Leave workout routes off.</li>
+<li>Tap <strong>Keep Screen On &amp; Sync</strong> on the dashboard. Keep the phone unlocked until the initial import finishes. Leave background sync on.</li>
 </ol>
-<p class="muted">The first import can send your full heart-rate history to your private Runstead server. It keeps readings during runs and temporarily holds the most recent 72 hours for late workouts. Older unmatched readings are cleared at startup, on a visit here or on the next hourly sync check. Only summaries are used for coaching.</p>
+<p class="muted">The first sync can send the full history of the selected categories. Runstead saves running summaries from 2026 onward and heart rates during runs. Unmatched readings are buffered for up to 72 hours before cleanup. Daily averages are excluded.</p>
 </details>
 <label>Backend URL<input aria-label="HealthySync backend URL" readonly value="{{ backend }}"></label>
 {% if can_pair %}
-{% if not heart_token %}<form method="post" action="/import/phone/heart/pair"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="primary">{{ 'Replace heart-rate token' if heart else 'Create heart-rate token' }}</button></form>{% endif %}
+{% if not heart_token %}<form method="post" action="/import/phone/heart/pair"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="primary">{{ 'Replace HealthySync token' if heart else 'Create HealthySync token' }}</button></form>{% endif %}
 {% if heart %}<form method="post" action="/import/phone/heart/disconnect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Disconnect HealthySync</button></form>{% endif %}
-{% endif %}
-</section>
-{% if token %}
-<section class="notice stack"><strong>Copy this token now</strong><p>Paste it only in Pulse Commit’s Bearer token field. It gives permission to send workouts. It won’t be shown again.</p><input aria-label="Pairing token" value="{{ token }}" readonly autocomplete="off"></section>
-{% endif %}
-<section class="card stack">
-<p class="eyebrow">{{ 'Paired' if paired else 'Set up once' }}</p>
-{% if paired %}<p>Last daily delivery · {{ paired.last_received[:16]|replace('T',' ') ~ ' UTC' if paired.last_received else 'Waiting for the first export' }}</p>{% endif %}
-<h2>Pulse Commit · Workouts</h2>
-<ol>
-<li>In Mi Fitness, open Profile → Third-party data → Health. Allow workouts and heart rate. Check that a run with distance appears in Apple Health. If needed, use Strava as the writer instead. Enable Runna workouts in Health if you want a backup recording.</li>
-<li>In <a href="https://pulsecommit.app/" rel="noopener noreferrer" target="_blank">Pulse Commit</a>, allow Workouts only. Use Webhook as the only destination. Leave routes and unrelated health data off.</li>
-<li>Use the HTTPS address below and a Bearer token. Send a test, then export a day with a run.</li>
-<li>In Shortcuts, create a daily automation for Pulse Commit’s Export Last Day. Select Webhook only and Run Immediately. Schedule it when your phone is usually unlocked.</li>
-</ol>
-<label>Webhook address<input aria-label="Webhook address" readonly value="{{ endpoint }}"></label>
-{% if can_pair %}
-{% if not token %}<form method="post" action="/import/phone/pair"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="primary">{{ 'Replace token and invalidate the old one' if paired else 'Create pairing token' }}</button></form>{% endif %}
-{% if paired %}<form method="post" action="/import/phone/disconnect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Disconnect phone</button></form>{% endif %}
 {% else %}<p>Pairing requires owner login on the hosted app.</p>{% endif %}
 </section>
+{% if recent %}
+<section class="card stack"><p class="eyebrow">Exercise heart rate</p><h2>Recent phone runs</h2>
+{% for r in recent %}
+<a href="/activity/{{ r.id }}"><strong>{{ r.start_date_local[:10] }} · {{ (r.distance_m / 1000)|number(2) }} km</strong><br>
+{% if r.avg_hr %}{{ r.avg_hr|number(0) }} bpm average{% if r.peak %} · {{ r.peak|number(0) }} peak{% endif %}{% if r.samples %} · {{ r.samples }} readings{% else %} · Summary{% endif %}{% else %}No matching heart rate yet{% endif %}</a>
+{% endfor %}
+<p class="muted">If a run is missing heart rate, check for readings at that time in Apple Health. Use the dashboard sync for individual readings.</p></section>
+{% endif %}
 <section class="card stack" id="parts">
 <p class="eyebrow">Automatic · Up to 2 minutes</p>
 <h2>Interrupted runs</h2>
@@ -62,11 +56,11 @@
 {% if joined %}<p class="muted">Undo keeps these parts separate on repeat imports. A check-in or confirmed session stays with the original run.</p>{% endif %}
 </section>
 <section class="card stack"><h2>Overlapping recordings</h2>
-<p class="muted">Apple Health summaries arrive without app names. The longest recording is used by default. Choosing a shorter recording limits your distance and heart rate to that part.</p>
+<p class="muted">Runstead compares time windows across apps. The longest recording is used by default. Choosing a shorter recording limits your distance and heart rate to that part.</p>
 {% for identity, items in groups.items() %}
 <div class="stack"><a href="/activity/{{ identity }}"><strong>{{ items[0].start_date_local[:10] }}</strong></a>
 {% for item in items %}
-<form action="/import/phone/select/{{ item.fingerprint }}" method="post" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><span>{{ item.start_date_local[11:16] }} · {{ (item.distance / 1000)|number(2) }} km · {{ item.elapsed_time|duration }} · {{ (item.average_heartrate|round|int) ~ ' bpm' if item.average_heartrate else (item.linked_hr|round|int) ~ ' bpm · Health' if item.linked_hr else 'No HR' }}</span><button class="button secondary" {% if item.selected %}disabled{% endif %}>{{ 'In use' if item.selected else 'Use this recording' }}</button></form>
+<form action="/import/phone/select/{{ item.fingerprint }}" method="post" class="stack"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><span>{{ item.start_date_local[11:16] }} · {{ (item.distance / 1000)|number(2) }} km · {{ item.elapsed_time|duration }} · {{ (item.average_heartrate|round|int) ~ ' bpm' if item.average_heartrate else (item.linked_hr|round|int) ~ ' bpm · Health' if item.linked_hr else 'No summary HR' }}</span><button class="button secondary" {% if item.selected %}disabled{% endif %}>{{ 'In use' if item.selected else 'Use this recording' }}</button></form>
 {% endfor %}</div>
 {% else %}<p>No overlapping phone recordings yet.</p>{% endfor %}
 <a href="/plan/matches" class="button">Review completed sessions</a></section>
