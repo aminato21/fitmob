@@ -124,7 +124,9 @@ def test_phone_auth_overlap_corrections_and_revoke(tmp_path, monkeypatch):
         assert store.sessions(completed_only=True)[0]["activity_id"] == identity
         archive = tmp_path / "strava.zip"
         make_archive(archive)
-        assert import_strava_zip(archive, settings, db)["activities_skipped"] == 1
+        result = import_strava_zip(archive, settings, db)
+        assert result["supplemented"] == 1 and result["activities_imported"] == 0
+        assert db.all_activities()[0]["supplement"]["source"] == "strava_samples"
         assert db.activity_ids() == {identity}
         assert db.all_activities()[0]["detail"]["distance"] == 4100
         client.cookies.update(cookies)
