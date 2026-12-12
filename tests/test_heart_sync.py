@@ -5,7 +5,8 @@ import pytest
 
 from app.auth import hash_password
 from app.heart_sync import HEART_PATH, ingest
-from app.phone import digest, save
+from app.phone import digest, reconcile
+from app import run_parts, heart_sync
 from test_workflow import client_for, form
 
 
@@ -47,8 +48,9 @@ def run(start, seconds=600):
 
 def pulse(db, records):
     with db.connect() as conn:
-        conn.execute("INSERT OR IGNORE INTO phone_pairing(id,token_hash) VALUES(1,?)",(digest("pulse"),))
-    save(db,digest("pulse"),records)
+        if reconcile(db,conn,records):
+            run_parts.auto_join(db,conn)
+            heart_sync.refresh(conn)
 
 
 def test_pairing_is_separate_and_upload_only(owner):
@@ -58,7 +60,8 @@ def test_pairing_is_separate_and_upload_only(owner):
     old = token(client,csrf)
     headers = token(client,csrf)
     assert client.post(HEART_PATH,json=batch(),headers=old).status_code == 401
-    assert client.post("/sync/pulse",headers=headers,json={}).status_code == 401
+    assert client.post("/sync/pulse",headers=headers,json={}).status_code == 404
+    assert client.post("/import/phone/pair",data=csrf).status_code == 404
     saved = dict(client.cookies)
     client.cookies.clear()
     assert client.get("/coach",headers=headers).status_code == 401
@@ -119,3 +122,102 @@ def test_readings_arrive_first_selection_changes_and_zip_priority(owner):
                                     average_heartrate=133,sources=["Apple Health ZIP"])])
     client.post(HEART_PATH,headers=h,json=batch(reading("c",start,100)))
     assert db.all_activities()[0]["health"]["average_heartrate"]==133
+
+
+def workout(uid, start, seconds=600, distance=1200, **metadata):
+    return dict(id="healthkit:"+uid, activity_type="running", start_at=start.isoformat(),
+                end_at=(start+timedelta(seconds=seconds)).isoformat(), duration_seconds=seconds,
+                distance_meters=distance, metadata=metadata, source_name="private device")
+
+
+@pytest.mark.parametrize("order", ["heart-first", "workout-first", "combined"])
+def test_initial_healthy_history_and_in_run_coverage(owner, order):
+    client, db, store, csrf = owner
+    headers = token(client,csrf)
+    start = datetime(2026,4,1,10,0,0,125000,tzinfo=timezone.utc)
+    readings = batch(reading("a",start,135), reading("b",start+timedelta(seconds=599),155),
+                     reading("day",start,60) | {"metadata":{"aggregation":"daily"}})
+    workouts = dict(batch(), workouts=[workout("1",start),dict(activity_type="hiking")],
+                    timezone="Africa/Casablanca")
+
+    def send(payload):
+        r = client.post(HEART_PATH,json=payload,headers=headers)
+        assert r.status_code == 200
+        return r.json()
+
+    combined = dict(workouts,metrics=readings["metrics"])
+    if order=="combined":
+        send(combined)
+    else:
+        first, second = (readings,workouts) if order=="heart-first" else (workouts,readings)
+        send(first)
+        if order=="heart-first":
+            with db.connect() as conn:
+                assert conn.execute("SELECT count(*) FROM pending_heart").fetchone()[0]==2
+        send(second)
+    item, = db.all_activities()
+    assert item["health"]["average_heartrate"] == 145 and item["hr_coverage"] == 10
+    assert item["detail"]["start_date_local"].endswith("+01:00")
+    assert "private device" not in str(item)
+    revision = store.revision()
+    send(combined)
+    assert store.revision()==revision
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM pending_heart").fetchone()[0]==0
+        assert all(conn.execute("SELECT last_workout,last_sample FROM heart_pairing").fetchone())
+    html = client.get("/import/phone").text
+    assert "145 bpm average" in html and "155 peak" in html and "Pulse Commit" not in html
+    assert "145 bpm" in client.get("/activities").text
+    assert "Peak · 155 bpm" in client.get(f"/activity/{item['detail']['id']}").text
+
+
+def test_legacy_run_enriched_by_healthy_and_legacy_webhook_disabled(owner):
+    client, db, store, csrf = owner
+    start=datetime(2026,6,1,12,tzinfo=timezone.utc)
+    pulse(db,[(digest("abc"),run(start))])
+    identity, = db.activity_ids()
+    h=token(client,csrf)
+    event=dict(batch(reading("first",start,149)),workouts=[workout(
+        "ABC",start,average_heart_rate_bpm="146.5",max_heart_rate_bpm="183",gps="private route")])
+    assert client.post(HEART_PATH,headers=h,json=event).status_code==200
+    assert db.activity_ids()=={identity}
+    item, = db.all_activities()
+    assert item["detail"]["average_heartrate"] == 146.5
+    assert "private route" not in str(item)
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM phone_runs").fetchone()[0]==1
+    assert "Peak · 183 bpm" in client.get(f"/activity/{identity}").text
+    assert "5% coverage" in client.get(f"/activity/{identity}").text
+    client.cookies.clear()
+    assert client.post("/sync/pulse",headers=h,json=event).status_code==401
+
+
+def test_joined_parts_with_healthy_workout_metadata_then_full_run(owner):
+    client, db, store, csrf = owner
+    h=token(client,csrf)
+    start=datetime(2026,6,1,12,tzinfo=timezone.utc)
+    pieces=[workout(str(i),start+timedelta(seconds=i*320),300,600,
+                    average_heart_rate_bpm=str(130+10*i),max_heart_rate_bpm=str(140+10*i))
+            for i in range(3)]
+    for workouts in [pieces,[workout("full",start,940,1950)]]:
+        assert client.post(HEART_PATH,headers=h,json=dict(batch(),workouts=workouts)).status_code==200
+        item, = db.all_activities()
+        assert item["detail"]["_segment_hr"] == dict(avg=140,max=160,percent=95)
+    assert item["detail"]["distance"] == 1950
+    assert not store.sessions(completed_only=True)
+
+
+def test_bad_workout_rolls_back_mixed_request_and_disconnect_clears_buffer(owner):
+    client, db, store, csrf = owner
+    h=token(client,csrf)
+    start=datetime(2026,5,1,12,tzinfo=timezone.utc)
+    event=batch(reading("sample",start,138))
+    broken=dict(event, workouts=[workout("ok",start),workout("bad",start,distance=-1)])
+    assert client.post(HEART_PATH,headers=h,json=broken).status_code==422
+    assert not db.activity_ids()
+    with db.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM pending_heart").fetchone()
+    client.post(HEART_PATH,headers=h,json=event)
+    client.post("/import/phone/heart/disconnect",data=csrf)
+    with db.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM pending_heart").fetchone()

@@ -76,32 +76,32 @@ def test_phone_auth_overlap_corrections_and_revoke(tmp_path, monkeypatch):
                                             auth_secret_key="test-owner-secret")
     db.create_user("owner", *hash_password("owner-pass"))
     with client:
-        url = "/sync/pulse"
+        url = "/api/apple-health/sync"
         assert client.post(url).status_code == 401
-        assert client.post("/import/phone/pair").status_code == 401
+        assert client.post("/import/phone/heart/pair").status_code == 401
         client.post("/login", data={"username":"owner", "password":"owner-pass"})
-        assert client.post("/import/phone/pair").status_code == 403
+        assert client.post("/import/phone/heart/pair").status_code == 403
         csrf = form(client, "/import/phone")
-        paired = client.post("/import/phone/pair", data=csrf)
+        paired = client.post("/import/phone/heart/pair", data=csrf)
         assert "no-store" in paired.headers["cache-control"]
-        token = re.search('aria-label="Pairing token" value="([^"]+)"', paired.text)[1]
+        token = re.search('aria-label="HealthySync token" value="([^"]+)"', paired.text)[1]
         headers = {"Authorization":"Bearer " + token}
         assert token not in client.get("/import/phone").text
         cookies = dict(client.cookies)
         client.cookies.clear()
-        assert client.post(url, headers=headers, json={"event_type":"test", "schema_version":"1.0"}).status_code == 200
+        assert client.post(url, headers=headers, json={"device_id":"iphone","schema_version":1,"metrics":[],"workouts":[]}).status_code == 200
         assert client.get("/dashboard", headers=headers).status_code == 401
         assert client.post(url, headers=headers, json={}).status_code == 422
         assert client.post(url, headers=headers, content=b"x" * 1048577).status_code == 413
-        watch = dict(id="watch-uuid", type="outdoor_run", start_date="2026-04-01T08:00:00Z",
-                     end_date="2026-04-01T08:10:00Z", duration_seconds=600, distance_meters=1200,
-                     avg_hr=147, max_hr=168)
-        backup = dict(id="backup-uuid", type="outdoor_run", start_date="2026-04-01T08:00:15Z",
-                      end_date="2026-04-01T08:30:15Z", duration_minutes=30, distance_km=4)
-        workouts = [watch, {"type":"walking"}]
-        event = dict(schema_version="1.0",event_type="daily_export",
-                     summary=dict(timezone="Africa/Casablanca", workouts=workouts,
-                                  metrics={"private":"do not store"}))
+        watch = dict(id="healthkit:watch-uuid", activity_type="running", start_at="2026-04-01T08:00:00Z",
+                     end_at="2026-04-01T08:10:00Z", duration_seconds=600, distance_meters=1200,
+                     metadata={"average_heart_rate_bpm":"147.0", "max_heart_rate_bpm":"168",
+                               "private":"do not store"})
+        backup = dict(id="healthkit:backup-uuid", activity_type="running", start_at="2026-04-01T08:00:15Z",
+                      end_at="2026-04-01T08:30:15Z", duration_seconds=1800, distance_meters=4000)
+        workouts = [watch, {"activity_type":"walking"}]
+        event = dict(schema_version=2,device_id="iphone",timezone="Africa/Casablanca",
+                     workouts=workouts,metrics=[],deletions=[])
         def send():
             assert client.post(url, headers=headers, json=event).status_code == 200
         send()
@@ -118,7 +118,7 @@ def test_phone_auth_overlap_corrections_and_revoke(tmp_path, monkeypatch):
         revision = store.revision()
         send()
         assert revision == store.revision()
-        backup["distance_km"] = 4.1
+        backup["distance_meters"] = 4100
         send()
         assert revision != store.revision()
         assert store.sessions(completed_only=True)[0]["activity_id"] == identity
@@ -133,8 +133,8 @@ def test_phone_auth_overlap_corrections_and_revoke(tmp_path, monkeypatch):
         path = re.search('action="(/import/phone/select/[^"]+)"', review.text)[1]
         assert client.post(path, data=csrf).status_code == 200
         assert db.all_activities()[0]["detail"]["distance"] == 1200
-        backup["distance_km"] = 4.2
+        backup["distance_meters"] = 4200
         send()
         assert db.all_activities()[0]["detail"]["distance"] == 1200
-        assert client.post("/import/phone/disconnect", data=csrf).status_code == 200
+        assert client.post("/import/phone/heart/disconnect", data=csrf).status_code == 200
         assert client.post(url, headers=headers, json=event).status_code == 401
