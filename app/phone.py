@@ -13,7 +13,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.security import require_csrf
-from app import heart_sync
+from app import heart_sync, run_parts
 from app.web import templates, _base
 from app.workflow import now
 
@@ -40,7 +40,7 @@ def overlap(left, right):
     x = left.get("elapsed_time") or left.get("moving_time") or 0
     y = right.get("elapsed_time") or right.get("moving_time") or 0
     delta = (b - a).total_seconds()
-    return a == b or (min(x, y) > 0 and abs(delta) <= 300
+    return run_parts.spans(left,right) or run_parts.spans(right,left) or a == b or (min(x, y) > 0 and abs(delta) <= 300
                       and min(x, delta + y) - max(0, delta) >= 0.8 * min(x, y))
 
 
@@ -93,16 +93,67 @@ def summaries(event):
         yield digest(uid), detail
 
 
-def choose(db, conn, identity):
-    candidates = [(json.loads(row["detail"]), row["pinned"], row["fingerprint"])
-                  for row in conn.execute("SELECT * FROM phone_runs WHERE activity_id=?", (identity,))]
-    longest = max(d["elapsed_time"] for d, _, _ in candidates)
-    def rank(item):
-        d, pinned, fingerprint = item
-        return (pinned, d["elapsed_time"] >= longest * .95 and bool(d.get("average_heartrate")),
-                d["elapsed_time"], d["distance"], fingerprint)
-    best, _, selected = max(candidates, key=rank)
-    db.upsert_activity(dict(best, id=identity, _selected=selected), None, None, connection=conn)
+def reconcile(db, conn, records):
+    existing = {r["id"]: json.loads(r["detail_json"]) for r in
+                conn.execute("SELECT id, detail_json FROM activities")}
+    changed = set()
+    # Process continuous recordings first, even when a daily export is unordered.
+    for fingerprint, detail in sorted(records, key=lambda item: -item[1]["elapsed_time"]):
+        row = conn.execute("SELECT activity_id,detail FROM phone_runs WHERE fingerprint=?",
+                           (fingerprint,)).fetchone()
+        if row and json.loads(row["detail"]) == detail:
+            continue
+        matches = [old for old in existing.values() if overlap(old,detail)]
+        if row and existing[row["activity_id"]] not in matches:
+            matches.append(existing[row["activity_id"]])
+        if any(d.get("_import_source") != "phone" for d in matches):
+            continue
+        parts = None
+        if len(matches) > 1:
+            matches.sort(key=run_parts.bounds)
+            if any(conn.execute("SELECT 1 FROM phone_runs JOIN phone_separate USING(fingerprint) WHERE activity_id=?",
+                                (d["id"],)).fetchone() for d in matches):
+                continue
+            if not all(run_parts.spans(detail,d) or
+                       (row and d["id"] == row["activity_id"]) for d in matches):
+                continue
+            identity = run_parts.can_join(conn,matches)
+            if identity is None:
+                continue
+            run_parts.collapse(conn,matches,identity)
+            for d in matches:
+                if d["id"] != identity:
+                    del existing[d["id"]]
+                    changed.discard(d["id"])
+            parts = []
+        elif matches:
+            old = matches[0]
+            identity = old["id"]
+            if old.get("_parts"):
+                parts = old["_parts"]
+                originals = run_parts.recordings(conn,identity)
+                if not row and run_parts.replaces_join(detail,old,originals):
+                    parts = []
+                elif not row:
+                    targets = [p for p in parts if any(r["key"] in p["keys"] and overlap(r,detail)
+                                                        for r in originals)]
+                    if len(targets)!=1:
+                        continue
+                    targets[0]["keys"].append(fingerprint)
+        else:
+            identity = -int(fingerprint[:13], 16) - 1
+            if identity in existing:
+                raise HTTPException(409)
+            db.upsert_activity(dict(detail, id=identity), None, None, connection=conn)
+        conn.execute("""INSERT INTO phone_runs(fingerprint,activity_id,detail) VALUES(?,?,?)
+                        ON CONFLICT(fingerprint) DO UPDATE SET detail=excluded.detail""",
+                     (fingerprint, identity, json.dumps(detail)))
+        existing[identity] = run_parts.choose(db,conn,identity,parts)
+        if parts and not existing[identity].get("_parts"):
+            existing.update({r["id"]: json.loads(r["detail_json"]) for r in
+                             conn.execute("SELECT id,detail_json FROM activities")})
+        changed.add(identity)
+    return changed
 
 
 def save(db, token_hash, records):
@@ -111,37 +162,9 @@ def save(db, token_hash, records):
         if not conn.execute("UPDATE phone_pairing SET last_received=? WHERE token_hash=?",
                             (now(), token_hash)).rowcount:
             raise HTTPException(401)
-        if not records:
-            return 0
-        existing = {row["id"]: json.loads(row["detail_json"]) for row in
-                    conn.execute("SELECT id, detail_json FROM activities")}
-        changed = set()
-        for fingerprint, detail in records:
-            row = conn.execute("SELECT activity_id,detail FROM phone_runs WHERE fingerprint=?",
-                               (fingerprint,)).fetchone()
-            if row and json.loads(row["detail"]) == detail:
-                continue
-            matches = ([row["activity_id"]] if row else
-                       [i for i, old in existing.items() if overlap(old, detail)])
-            if len(matches) > 1:
-                continue
-            if matches:
-                identity = matches[0]
-                if existing[identity].get("_import_source") != "phone":
-                    continue  # Never replace a detailed file with a daily summary.
-            else:
-                identity = -int(fingerprint[:13], 16) - 1
-                if identity in existing:
-                    raise HTTPException(409)
-                db.upsert_activity(dict(detail, id=identity), None, None, connection=conn)
-            conn.execute("""INSERT INTO phone_runs(fingerprint,activity_id,detail) VALUES(?,?,?)
-                            ON CONFLICT(fingerprint) DO UPDATE SET detail=excluded.detail""",
-                         (fingerprint, identity, json.dumps(detail)))
-            existing[identity] = detail
-            changed.add(identity)
-        for identity in changed:
-            choose(db, conn, identity)
+        changed = reconcile(db,conn,records)
         if changed:
+            run_parts.auto_join(db,conn)
             heart_sync.refresh(conn)
             conn.execute("INSERT INTO import_events(source,created_at) VALUES('phone',?)", (now(),))
         return len(changed)
@@ -192,11 +215,12 @@ async def receive(request: Request):
 def page(request, token=None, heart_token=None):
     db = request.app.state.database
     groups = {}
+    joined = {}
     with db.connect() as conn:
         pair = conn.execute("SELECT last_received FROM phone_pairing").fetchone()
         heart = conn.execute("SELECT last_contact,last_sample FROM heart_pairing").fetchone()
         coverage = conn.execute("""SELECT count(*) AS total,
-                    count(coalesce(a.average_heartrate,h.average_heartrate)) AS with_hr
+                    count(coalesce(a.average_heartrate,h.average_heartrate,json_extract(a.detail_json,'$._segment_hr.avg'))) AS with_hr
                     FROM activities a LEFT JOIN activity_health h ON h.activity_id=a.id
                     WHERE a.id IN (SELECT activity_id FROM phone_runs)""").fetchone()
         for row in conn.execute("""SELECT p.*, a.detail_json,h.average_heartrate AS health_avg
@@ -205,13 +229,15 @@ def page(request, token=None, heart_token=None):
                    (SELECT activity_id FROM phone_runs GROUP BY activity_id HAVING count(*)>1)
                    ORDER BY a.start_date_local DESC"""):
             current = json.loads(row["detail_json"])
-            if current.get("_import_source") == "phone":
+            if current.get("_parts"):
+                joined[row["activity_id"]] = current
+            elif current.get("_import_source") == "phone":
                 groups.setdefault(row["activity_id"], []).append(dict(
                     json.loads(row["detail"]), fingerprint=row["fingerprint"],
                     linked_hr=row["health_avg"] if current["_selected"] == row["fingerprint"] else None,
                     selected=current["_selected"] == row["fingerprint"]))
     return templates.TemplateResponse(request=request, name="phone.html",
-        context=_base(request, "import", paired=pair, token=token, groups=groups,
+        context=_base(request, "import", paired=pair, token=token, groups=groups, joined=joined,
                       heart=heart, heart_token=heart_token, coverage=coverage,
                       backend=str(request.base_url.replace(scheme="https")).rstrip("/"),
                       endpoint=str(request.url_for("receive").replace(scheme="https")),
@@ -222,6 +248,16 @@ def page(request, token=None, heart_token=None):
 def phone(request: Request):
     heart_sync.cleanup(request.app.state.database)
     return page(request)
+
+
+@phone_router.post("/import/phone/undo/{identity}", dependencies=[Depends(require_csrf)])
+def undo_join(request: Request, identity: int):
+    db = request.app.state.database
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        run_parts.undo(db,conn,identity)
+        heart_sync.refresh(conn)
+    return RedirectResponse("/import/phone#parts", status_code=303)
 
 
 @phone_router.post("/import/phone/heart/pair", dependencies=[Depends(require_csrf)])
@@ -272,10 +308,10 @@ def select(request: Request, fingerprint: str):
         row = conn.execute("""SELECT p.activity_id, a.detail_json FROM phone_runs p
                             JOIN activities a ON a.id=p.activity_id WHERE fingerprint=?""",
                            (fingerprint,)).fetchone()
-        if not row or json.loads(row["detail_json"]).get("_import_source") != "phone":
+        if not row or json.loads(row["detail_json"]).get("_parts") or json.loads(row["detail_json"]).get("_import_source") != "phone":
             raise HTTPException(409)
         conn.execute("UPDATE phone_runs SET pinned=(fingerprint=?) WHERE activity_id=?",
                      (fingerprint, row[0]))
-        choose(db, conn, row[0])
+        run_parts.choose(db, conn, row[0])
         heart_sync.refresh(conn)
     return RedirectResponse("/import/phone", status_code=303)

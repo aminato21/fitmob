@@ -261,11 +261,18 @@ def build_run_rows(
         max_speed = number(detail.get("max_speed"))
         elevation = number(detail.get("total_elevation_gain"))
         avg_hr = number(detail.get("average_heartrate"))
+        coverage = None
         if avg_hr is None:
             avg_hr = number(health.get("average_heartrate"))
+            coverage = record.get("hr_coverage")
+        if avg_hr is None and detail.get("_segment_hr"):
+            avg_hr = detail["_segment_hr"]["avg"]
+            coverage = detail["_segment_hr"]["percent"]
         max_hr_value = number(detail.get("max_heartrate"))
         if max_hr_value is None:
             max_hr_value = number(health.get("max_heartrate"))
+        if max_hr_value is None and not health.get("average_heartrate"):
+            max_hr_value = detail.get("_segment_hr", {}).get("max")
         gear = detail.get("gear") if isinstance(detail.get("gear"), dict) else {}
         gear_id = detail.get("gear_id")
         streams = analyze_streams(record.get("streams"), settings)
@@ -304,15 +311,19 @@ def build_run_rows(
             ),
             "average_heartrate": avg_hr,
             "max_heartrate": max_hr_value,
+            "hr_coverage_percent": coverage,
+            "recording_gap_seconds": detail.get("_gap_seconds"),
             "heart_rate_source": (
-                "strava_activity"
+                "phone_workout" if detail.get("_import_source") == "phone" and detail.get("average_heartrate")
+                else "segment_averages" if detail.get("_segment_hr") and not health.get("average_heartrate")
+                else "strava_activity"
                 if detail.get("average_heartrate") is not None
                 else "apple_health"
                 if avg_hr is not None
                 else None
             ),
             "heart_rate_sample_count": health.get("sample_count"),
-            "hr_efficiency_index": safe_div(
+            "hr_efficiency_index": None if coverage is not None and coverage < 90 else safe_div(
                 avg_hr, avg_speed * 3.6 if avg_speed is not None else None
             ),
             "average_cadence": number(detail.get("average_cadence")),
@@ -444,7 +455,8 @@ def _add_contextual_metrics(rows: list[dict[str, Any]], settings: Settings) -> N
             and row["pace_sec_per_km"] < normal_pace * (1 - faster_by)
         )
 
-        if settings.max_hr and row["average_heartrate"]:
+        coverage = row.get("hr_coverage_percent")
+        if settings.max_hr and row["average_heartrate"] and (coverage is None or coverage >= 90):
             easy = row["average_heartrate"] <= settings.max_hr * 0.75
             hard = row["average_heartrate"] >= settings.max_hr * 0.88
         elif normal_pace and row["pace_sec_per_km"]:

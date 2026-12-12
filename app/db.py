@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS phone_runs (
     fingerprint TEXT PRIMARY KEY, activity_id INTEGER NOT NULL REFERENCES activities(id),
     detail TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS phone_separate (
+    fingerprint TEXT PRIMARY KEY REFERENCES phone_runs(fingerprint)
+);
 CREATE TABLE IF NOT EXISTS oauth_tokens (
     athlete_id INTEGER PRIMARY KEY,
     access_token TEXT NOT NULL,
@@ -505,6 +508,10 @@ class Database:
                 "ORDER BY start_date_local, id"
             ).fetchall()
             health_rows = conn.execute("SELECT * FROM activity_health").fetchall()
+            from app import heart_sync
+            sampled = {r["activity_id"] for r in health_rows if r["sources_json"] == heart_sync.SOURCE}
+            coverage = {i: heart_sync.coverage(conn, start, end)
+                        for i, start, end in heart_sync.windows(conn) if i in sampled} if sampled else {}
             checkin_rows = conn.execute("SELECT * FROM activity_checkins").fetchall()
             daily_rows = conn.execute("SELECT * FROM health_daily").fetchall()
         health_by_id = {int(row["activity_id"]): dict(row) for row in health_rows}
@@ -520,6 +527,7 @@ class Database:
                 "streams": json.loads(row["streams_json"]) if row["streams_json"] else None,
                 "laps": json.loads(row["laps_json"]) if row["laps_json"] else None,
                 "health": health_by_id.get(activity_id),
+                "hr_coverage": coverage.get(activity_id),
                 "daily_health": daily_by_date.get(local_date),
                 "checkin": checkin_by_id.get(activity_id),
             })

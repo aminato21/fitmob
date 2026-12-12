@@ -34,6 +34,11 @@ async def lifespan(_: FastAPI):
     cleanup(database)
     from app.workflow import Workflow
     Workflow(database).initialize()
+    from app import run_parts, heart_sync
+    with database.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if run_parts.auto_join(database, conn):
+            heart_sync.refresh(conn)
     yield
 
 

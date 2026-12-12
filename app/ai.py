@@ -296,6 +296,8 @@ def _latest_safe_activities(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 ),
                 "recovery_flag": row.get("recovery_flag"),
                 "heart_rate_source": row.get("heart_rate_source"),
+                "hr_coverage_percent": row.get("hr_coverage_percent"),
+                "unrecorded_gap_seconds": row.get("recording_gap_seconds"),
                 "perceived_effort": row.get("perceived_effort"),
                 "soreness": row.get("soreness"),
                 "pain_reported": row.get("pain_reported"),

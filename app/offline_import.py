@@ -640,6 +640,8 @@ def _reconcile_file(database, detail, existing_ids):
     if len(candidates) != 1:
         return False
     old = candidates[0]
+    if old.get("_parts"):
+        return False  # Keep the reversible phone join and its original recordings.
     duration = detail.get("elapsed_time") or detail.get("moving_time") or 0
     if "_archive_id" in old or (duration and duration < .95 * (old.get("elapsed_time") or 0)):
         return False

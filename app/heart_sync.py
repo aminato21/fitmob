@@ -33,6 +33,15 @@ def windows(conn):
         yield row["id"], start, start + int(detail["elapsed_time"] * 1000)
 
 
+def coverage(conn, start, end):
+    """Fraction of elapsed time in 30-second bins with at least one reading."""
+    width = 30_000
+    bins = conn.execute("""SELECT DISTINCT (at_ms-?)/? FROM heart_samples
+                           WHERE at_ms>=? AND at_ms<?""", (start, width, start, end))
+    observed = sum(min(width, end-start-index*width) for index, in bins)
+    return 100 * observed // (end-start) if end > start else 0
+
+
 def refresh(conn, runs=None):
     """Update derived rows only. Preserve Apple Health ZIP data and direct HR."""
     for identity, start, end in (windows(conn) if runs is None else runs):
