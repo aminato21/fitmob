@@ -92,6 +92,23 @@ def test_replacement_preserves_completed_history_and_undo(tmp_path):
     assert not store.sessions(completed_only=True)
 
 
+def test_plan_progress_counts_only_confirmations_in_active_sequence(tmp_path, monkeypatch):
+    client, settings, db, store = client_for(tmp_path, monkeypatch)
+    with client:
+        add_run(db, 1)
+        store.link(plan_state(settings, db)['next_session']['id'], 1)
+        store.accept(proposal(settings, db, store))
+        assert 'aria-label="0 of 4 active plan sessions confirmed"' in client.get('/plan').text
+        add_run(db, 2)
+        session = plan_state(settings, db)['next_session']['id']
+        store.link(session, 2)
+        page = client.get('/plan').text
+        assert 'aria-label="1 of 4 active plan sessions confirmed"' in page
+        assert 'Completion history · 2' in page
+        store.unlink(session)
+        assert 'aria-label="0 of 4 active plan sessions confirmed"' in client.get('/plan').text
+
+
 @pytest.mark.parametrize('kind', ['activity', 'checkin', 'health', 'preferences', 'completion'])
 def test_changed_content_invalidates_proposal_without_count_change(tmp_path, kind):
     settings, db, store = setup(tmp_path)
