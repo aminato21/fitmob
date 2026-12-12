@@ -48,8 +48,21 @@
 {% if paired %}<form method="post" action="/import/phone/disconnect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Disconnect phone</button></form>{% endif %}
 {% else %}<p>Pairing requires owner login on the hosted app.</p>{% endif %}
 </section>
+<section class="card stack" id="parts">
+<p class="eyebrow">Automatic · Up to 2 minutes</p>
+<h2>Interrupted runs</h2>
+<p class="muted">A continuous recording sets the distance and time. When the watch restarts after a short gap, we join the recorded parts and leave the missing distance unknown. Enable completed workout sharing from Runna to Apple Health to send the full run.</p>
+{% for identity, run in joined.items() %}
+<div class="stack">
+<a href="/activity/{{ identity }}"><strong>{{ run.start_date_local[:10] }} · {{ (run.distance/1000)|number(2) }} km</strong></a>
+<span>{{ run._parts|length }} parts · {{ run.elapsed_time|duration }} elapsed · {{ run._gap_seconds|duration }} unrecorded</span>
+<form method="post" action="/import/phone/undo/{{ identity }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Undo join</button></form>
+</div>
+{% else %}<p>No joined runs.</p>{% endfor %}
+{% if joined %}<p class="muted">Undo keeps these parts separate on repeat imports. A check-in or confirmed session stays with the original run.</p>{% endif %}
+</section>
 <section class="card stack"><h2>Overlapping recordings</h2>
-<p class="muted">Apple Health summaries arrive without app names. We prefer longer recordings and favor heart rate when lengths are within 5%. Pick one to keep for each run. Apple Health readings follow the selected time window.</p>
+<p class="muted">Apple Health summaries arrive without app names. The longest recording is used by default. Choosing a shorter recording limits your distance and heart rate to that part.</p>
 {% for identity, items in groups.items() %}
 <div class="stack"><a href="/activity/{{ identity }}"><strong>{{ items[0].start_date_local[:10] }}</strong></a>
 {% for item in items %}

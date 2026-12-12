@@ -3,12 +3,28 @@
 {% block content %}
 <header class="page-intro activity-hero"><p class="eyebrow">{{ activity._date }} · {{ activity.sport_type }}</p><h1>{{ activity.name or 'Run' }}</h1><span class="badge {{ activity.effort_guess }}">{{ activity.session_type_guess|replace('_', ' ') }}</span></header>
 <section class="grid activity-metric-grid">
-  <div class="card stat-card teal reveal"><strong class="stat-value">{{ activity.distance_km|number }} km</strong><span class="stat-label">Distance</span></div>
+  <div class="card stat-card teal reveal"><strong class="stat-value">{{ activity.distance_km|number(2 if activity.recording_gap_seconds else 1) }} km</strong><span class="stat-label">{{ 'Recorded distance' if activity.recording_gap_seconds else 'Distance' }}</span></div>
   <div class="card stat-card coral reveal"><strong class="stat-value">{{ activity.moving_time_sec|duration }}</strong><span class="stat-label">Moving time</span></div>
   <div class="card stat-card violet reveal"><strong class="stat-value">{{ activity.pace_min_per_km or '—' }}</strong><span class="stat-label">Pace /km</span></div>
   <div class="card stat-card blue reveal"><strong class="stat-value">{{ activity.estimated_walk_break_count if activity.estimated_walk_break_count is not none else '—' }}</strong><span class="stat-label">Estimated walks</span></div>
 </section>
 
+{% if activity.recording_gap_seconds is not none or activity.hr_coverage_percent is not none %}
+<section class="card stack">
+{% if activity.recording_gap_seconds is not none %}
+<p class="eyebrow">Interrupted run</p>
+<h2>{{ activity.elapsed_time_sec|duration }} elapsed · {{ activity.recording_gap_seconds|duration }} unrecorded</h2>
+<p>Distance includes only recorded parts. No distance was added for gaps.</p>
+<a href="/import/phone#parts">Review or undo join</a>
+{% endif %}
+{% if activity.hr_coverage_percent is not none %}
+<h2>{{ activity.average_heartrate|number(0) }} bpm · {{ activity.hr_coverage_percent }}% coverage</h2>
+<progress aria-label="Heart rate coverage" value="{{ activity.hr_coverage_percent }}" max="100"></progress>
+<p class="muted">{% if activity.heart_rate_source == 'segment_averages' %}Estimated from recorded parts, weighted by their duration. Coverage counts time in parts reporting heart rate.{% else %}Average of {{ activity.heart_rate_sample_count }} readings. Coverage estimates the share of elapsed time in 30-second intervals with readings.{% endif %} Missing heart rates are never filled in.</p>
+{% else %}{% if activity.average_heartrate is none %}<p class="muted">No heart-rate readings received for this run yet.</p>{% endif %}
+{% endif %}
+</section>
+{% endif %}
 <section class="two-col">
   <div class="stack">
     <section class="card interpretation-card reveal"><p class="eyebrow">Coach read</p><h2>{{ activity.session_type_guess|replace('_', ' ')|title }}</h2><p>{{ activity.beginner_notes }}</p><div class="facts"><span>Longest segment: {{ activity.longest_continuous_run_estimate_sec|duration }}</span><span>Walk time: {{ activity.estimated_total_walk_time_sec|duration }}</span><span>Avg HR: {{ activity.average_heartrate|number(0) }}</span>{% if activity.heart_rate_source %}<span>HR source: {{ activity.heart_rate_source|replace('_',' ') }}</span>{% endif %}</div></section>
