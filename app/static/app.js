@@ -7,7 +7,7 @@
       const light = root.dataset.theme === "light";
       themeButton.setAttribute("aria-label", light ? "Use dark theme" : "Use light theme");
       themeButton.dataset.mode = light ? "light" : "dark";
-      if (themeColor) themeColor.content = light ? "#f4f7fc" : "#0a1733";
+      if (themeColor) themeColor.content = light ? "#fff9f1" : "#061526";
     };
     updateLabel();
     themeButton.addEventListener("click", () => {
@@ -18,11 +18,30 @@
     });
   }
 
+  const weekButtons = [...document.querySelectorAll("[data-week]")];
+  const selectWeek = (index) => {
+    weekButtons.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.week === index)));
+    document.querySelectorAll("[data-week-panel]").forEach(panel => {
+      panel.hidden = panel.dataset.weekPanel !== index;
+    });
+    document.querySelectorAll("[data-point]").forEach(point => {
+      point.classList.toggle("selected", point.dataset.point === index);
+    });
+  };
+  weekButtons.forEach(button => button.addEventListener("click", () => selectWeek(button.dataset.week)));
+  document.querySelectorAll("[data-latest]").forEach(button => button.addEventListener("click", () => {
+    const last = weekButtons.at(-1);
+    selectWeek(last.dataset.week);
+    last.focus({preventScroll:true});
+  }));
+
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const question = document.getElementById("coach-question");
   const messageCount = document.querySelector("[data-message-count]");
   if (question) {
     const updateCount = () => {
+      question.style.height = "auto";
+      question.style.height = question.scrollHeight + "px";
       if (messageCount) messageCount.textContent = question.value.length.toLocaleString();
     };
     question.addEventListener("input", updateCount);
