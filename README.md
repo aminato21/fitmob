@@ -72,11 +72,24 @@ The webhook accepts Pulse Commit 1.0 daily exports under 1 MiB. It saves
 running summaries from 2026 onward with positive distance and elapsed time,
 including average and maximum heart rate when present. Raw samples, names,
 routes, extra health categories and message text are discarded. Watch and
-Runna source labels are absent. With starts within five minutes and at least
-80% overlap of the shorter run, one run counts. Among similar durations
-(within 5% of the longest), a recording with HR wins. Review alternatives on
-the pairing page. A manual selection sticks and never splices HR across runs.
-Separate workouts, ambiguous overlaps or inaccurate device clocks need review.
+Runna source labels are absent. A continuous recording spanning shorter
+recordings supplies the distance and time, even if it arrives later. Otherwise
+Runstead joins successive phone runs with positive gaps up to 120 seconds.
+Distance and moving time count only the recorded parts. Elapsed time spans
+the gaps. Use **Import → iPhone sync → Interrupted runs → Undo join** to
+restore the original parts and keep them separate across repeat imports.
+Pinned choices, conflicting check-ins or confirmed links, and manually
+imported health summaries prevent automatic joins. A single linked activity
+keeps its identity and any check-in when joined or restored.
+
+The run page shows the average of timestamped readings within the workout.
+Estimated coverage is the share of elapsed time in 30-second bins containing
+readings. No readings are invented for gaps. Without samples, available
+non-overlapping part averages can supply a duration-weighted estimate.
+Coverage then represents the share of time in parts with HR summaries.
+Below 90% coverage, the effort classifier ignores HR. This cutoff is a
+product choice. It does not guarantee the accuracy of the sensor.
+Review alternate recordings on the pairing page. A manual selection sticks.
 Pairing grants upload access only. Disconnect revokes future writes and keeps
 imported history. The app stores a hash of the random token.
 
