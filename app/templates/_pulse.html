@@ -1,0 +1,62 @@
+{% from "_icons.html" import icon %}
+<section class="hr-panel">
+  <h2>{{ icon('Heart') }} Heart rate</h2>
+  <div class="section-head">
+    {% if activity.average_heartrate is not none %}<p><strong class="bpm">{{ activity.average_heartrate|number(0) }}</strong> bpm avg</p>{% endif %}
+    {% if activity.max_heartrate is not none %}<span class="muted">Peak · {{ activity.max_heartrate|number(0) }} bpm</span>{% endif %}
+  </div>
+  {% if pulse %}
+    <p>{{ pulse.coverage }}% coverage{% if pulse.missing %} · {{ pulse.missing|duration }} missing{% endif %}</p>
+    <svg class="pulse" viewBox="0 0 350 176" role="img" aria-label="Heart rate in beats per minute over {{ pulse.seconds|duration }}. {{ pulse.gaps|length }} gaps.">
+      <defs><pattern id="gap" width="7" height="7" patternUnits="userSpaceOnUse">
+        <path stroke="var(--muted)" stroke-width="1" d="M0 7L7 0"/>
+      </pattern></defs>
+      {% for value in pulse.labels %}
+        <text x="28" y="{{ 148-loop.index0*32 }}" text-anchor="end">{{ value }}</text>
+      {% endfor %}
+      <path stroke="var(--muted)" stroke-width="1.2" fill="none" d="M35 16V144H325"/>
+      {% for gap in pulse.gaps %}
+        <rect x="{{ 35+290*gap.start/pulse.seconds }}" y="16" height="128" width="{{ 290*(gap.end-gap.start)/pulse.seconds }}" fill="url(#gap)"/>
+      {% endfor %}
+      {% for segment in pulse.segments %}
+        {% if segment|length == 1 %}<circle fill="currentColor" cx="{{ segment[0][0] }}" cy="{{ segment[0][1] }}" r="3"/>
+        {% else %}<polyline fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" points="{% for x,y in segment %}{{ x }},{{ y }} {% endfor %}"/>{% endif %}
+      {% endfor %}
+      {% for i in range(4) %}
+        <text x="{{ 35+290*i/3 }}" y="165" text-anchor="{{ 'end' if loop.last else 'middle' }}">{{ (pulse.seconds*i/3)|duration }}</text>
+      {% endfor %}
+    </svg>
+    <div class="pulse-key"><span>30 s average</span>{% if pulse.missing %}<span>Missing readings</span>{% endif %}</div>
+  {% elif activity.hr_coverage_percent is not none %}
+    <p>{{ activity.hr_coverage_percent }}% coverage · Estimated from recorded parts</p>
+    <progress aria-label="Heart rate coverage" value="{{ activity.hr_coverage_percent }}" max="100"></progress>
+  {% elif activity.average_heartrate is not none %}
+    <p class="muted">Workout summary · Individual coverage unknown</p>
+  {% else %}
+    <p>No average heart rate received for this run yet.</p>
+    <a class="quiet-link" href="/import/phone#heart">Check HealthySync →</a>
+  {% endif %}
+  <details class="sources">
+    <summary><span class="tile">{{ icon('Link2') }}</span>Review recordings</summary>
+    <p>Distance · {{ 'Joined workout segments' if activity.recording_gap_seconds is not none else 'Apple Health workout' if phone_run else 'Imported activity' }}</p>
+    {% if activity.heart_rate_source == 'strava_summary' %}
+      <p>Heart rate comes from Strava workout summaries. Any segment averages are weighted by duration. No timed readings were available.</p>
+    {% elif activity.heart_rate_source in ['combined','strava_samples'] %}
+      <p>Average heart rate uses the available 30-second averages. Empty intervals are excluded.</p>
+    {% elif activity.heart_rate_source == 'segment_averages' %}
+      <p>Heart rate uses the average for each recorded part, weighted by its duration.</p>
+    {% elif activity.heart_rate_source in ['phone_workout','strava_activity'] %}
+      <p>Average heart rate comes from the original workout summary.</p>
+    {% elif activity.heart_rate_source == 'apple_health' %}
+      <p>Average heart rate comes from Apple Health readings.</p>
+    {% endif %}
+    {% if pulse %}
+      {% if pulse.source == 'combined' %}<p>Strava fills only intervals without a HealthySync reading.</p>{% endif %}
+      <p>{{ 'HealthySync and Strava'  if pulse.source == 'combined' else 'Strava' if pulse.source == 'strava_samples' else 'HealthySync' if phone_run else 'Imported' }} readings are grouped into 30-second intervals. Coverage estimates the share of elapsed time in intervals with readings.</p>
+      {% if pulse.missing %}<p>Intervals without readings</p>
+      <ul>{% for gap in pulse.gaps %}<li>{{ gap.start|duration }} – {{ gap.end|duration }}</li>{% endfor %}</ul>{% endif %}
+    {% endif %}
+    {% if phone_run %}<a class="quiet-link" href="/import/phone">Manage iPhone recordings</a>{% endif %}
+  </details>
+  <a class="button secondary full" href="/coach">Ask coach</a>
+</section>

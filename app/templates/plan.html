@@ -4,9 +4,14 @@
 {% set confirmed = plan_sessions|selectattr('activity_id')|list|length %}
 <header class="page-intro"><h1>Training plan</h1><p>{{ sessions_per_week }} session{{ 's' if sessions_per_week != 1 else '' }} a week · Flexible schedule</p></header>
 {% if request.query_params.get('accepted') %}<div class="notice" role="status"><strong>New plan accepted.</strong><p>Your completed sessions remain saved.</p></div>{% endif %}
-<section class="plan-progress" aria-label="Active plan progress"><div><span class="progress-caption">Confirmed</span><strong>{{ confirmed }} / {{ plan_sessions|length }}</strong></div><progress max="{{ plan_sessions|length or 1 }}" value="{{ confirmed }}" aria-label="{{ confirmed }} of {{ plan_sessions|length }} active plan sessions confirmed">{{ confirmed }}/{{ plan_sessions|length }}</progress><a class="quiet-link" href="/plan/matches">Review links <span aria-hidden="true">→</span></a></section>
+<section class="sequence" aria-label="Active plan progress">
+  <div class="section-head"><strong>{{ confirmed }} of {{ plan_sessions|length }} confirmed</strong><a class="quiet-link" href="/plan/matches">Review matches</a></div>
+  <div class="steps" role="img" aria-label="{{ confirmed }} of {{ plan_sessions|length }} active plan sessions confirmed">
+    {% for item in plan_sessions %}<span class="{{ 'done' if item.activity_id }}">{{ '✓' if item.activity_id }}</span>{% endfor %}
+  </div>
+</section>
 <div class="plan-layout">
-{% if next_session %}{% with session=next_session, source=plan_source, expanded=true %}{% include "_session.html" %}{% endwith %}{% else %}<section class="card stack"><span class="completion-mark" aria-hidden="true">✓</span><p class="eyebrow">Sequence complete</p><h2>Every session, saved.</h2><p>Your saved sequence is complete. Review a new plan when you are ready.</p><a class="button" href="#plan-review">Explore your next plan →</a></section>{% endif %}
+{% if next_session %}{% with session=next_session, source=plan_source %}{% include "_session.html" %}{% endwith %}{% else %}<section class="card stack"><span class="completion-mark" aria-hidden="true">✓</span><p class="eyebrow">Sequence complete</p><h2>Every session, saved.</h2><p>Your saved sequence is complete. Review a new plan when you are ready.</p><a class="button" href="#plan-review">Explore your next plan →</a></section>{% endif %}
 <div class="stack plan-aside">
 <section class="plan-stages" aria-label="Your session sequence"><div class="section-head"><div><p class="eyebrow">Your sequence</p><h2>Training stages</h2></div><span class="muted sequence-hint">Tap to explore</span></div>
 {% for week in analysis.four_week_plan %}

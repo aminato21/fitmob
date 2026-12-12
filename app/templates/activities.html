@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Runs · Runstead{% endblock %}
 {% block content %}
+{% from "_icons.html" import icon %}
 <header class="page-intro intro-row"><h1>Runs</h1><a class="quiet-link" href="/import">Import runs +</a></header>
 <form action="/activities" method="get" class="search-bar">
   <label class="sr-only" for="activity-search">Search runs</label>
@@ -15,7 +16,7 @@
 <div class="stack">
 {% for activity in activities %}
   <a class="card activity-card run-log-card" href="/activity/{{ activity.id }}">
-    <div class="activity-top">
+    <div class="activity-top"><span class="tile coral">{{ icon('Run') }}</span>
       <div><p class="eyebrow">{{ activity._date }}</p><h2>{{ activity.name or 'Run' }}</h2><span class="muted">{{ activity.day_of_week }} · {{ activity.sport_type }}</span></div>
       <span class="badge {{ 'warn' if activity.injury_risk_flag else activity.effort_guess }}">{{ activity.session_type_guess|replace('_', ' ') }}</span>
     </div>

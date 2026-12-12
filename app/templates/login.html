@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a1733">
+  <meta name="theme-color" content="#061526">
   <title>Sign In · Runstead</title>
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <link rel="stylesheet" href="/static/app.css?v=35">
+  <link rel="stylesheet" href="/static/app.css?v=36">
   <script>
     let preference;
     try { preference = localStorage.getItem("runstead-theme"); } catch {}
     const initialTheme = ["dark", "light"].includes(preference) ? preference :
       (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     document.documentElement.dataset.theme = initialTheme;
-    document.querySelector('meta[name="theme-color"]').content = initialTheme === "light" ? "#f4f7fc" : "#0a1733";
+    document.querySelector('meta[name="theme-color"]').content = initialTheme === "light" ? "#fff9f1" : "#061526";
   </script>
 </head>
 <body>
   <main class="auth-shell">
     <section class="card auth-card">
-      <div class="starting-line"><div class="brand"><img src="/static/icon-192.png" alt="" width="36" height="36">Runstead</div>{% include "_track.html" %}</div>
+      <div class="coast-cover"><div class="brand">Runstead</div></div>
       <div class="auth-body stack">
       <h1>Welcome back</h1>
       <p class="muted">Sign in to view your running and health information.</p>

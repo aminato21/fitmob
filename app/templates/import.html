@@ -3,10 +3,27 @@
 {% block content %}
 <header class="page-intro"><h1>Import runs</h1></header>
 {% if error %}<div class="notice danger" role="alert"><strong>Import did not finish</strong><p>{{ error }}</p></div>{% endif %}
-{% if result %}<div class="notice" role="status"><strong>Strava import complete</strong><p>{{ result.activities_imported }} new · {{ result.activities_updated }} updated · {{ result.runs }} total runs</p><a class="button" href="/plan/matches">Review completed sessions</a><p>Nothing is marked complete automatically. Your current plan stays saved until you accept a replacement.</p><a href="/plan">Review a refreshed plan</a></div>{% endif %}
+{% if result %}<div class="notice" role="status"><strong>Strava import complete</strong><p>{{ result.activities_imported }} new · {{ result.activities_updated }} updated · {% if result.supplemented %}{{ result.supplemented }} heart-rate records saved · {% endif %} {{ result.runs }} total runs</p><a class="button" href="/plan/matches">Review completed sessions</a><p>Nothing is marked complete automatically. Your current plan stays saved until you accept a replacement.</p><a href="/plan">Review a refreshed plan</a></div>{% endif %}
+{% if result and result.phone_matches %}
+<section class="card stack">
+  <h2>Matched phone runs</h2>
+  <p>Kept each phone run, distance and session link. Strava can supply heart rate without adding a second run. Timed readings take priority over segment estimates.</p>
+  {% for run in result.phone_matches %}
+  <a class="history-row" href="/activity/{{ run.id }}">
+    <span>{{ run.date }}
+      {% if run.timed %}<small>{{ run.timed }} Strava recording{{ "s" if run.timed != 1 }} with timed heart rate saved</small>{% endif %}
+      {% if run.summary %}<small>{{ run.summary }} Strava summar{{ "ies" if run.summary != 1 else "y" }} saved</small>{% endif %}
+      {% if run.unchanged %}<small>{{ run.unchanged }} already saved</small>{% endif %}
+      {% if run.kept %}<small>{{ run.kept }} with no additional usable readings</small>{% endif %}
+    </span><span aria-hidden="true">→</span>
+  </a>
+  {% endfor %}
+</section>
+{% endif %}
+{% if result and result.ambiguous %}<p class="notice warn">{{ result.ambiguous }} uncertain matches skipped. Review existing runs before trying again.</p>{% endif %}
 {% if health_result %}<div class="notice" role="status"><strong>Apple Health enrichment complete</strong><p>{{ health_result.daily_records_saved }} daily summaries saved · {{ health_result.activities_enriched }} runs enriched with heart rate.</p></div>{% endif %}
 
-{% if result and (result.activities_skipped or result.invalid) %}<p class="notice" role="status">{{ result.activities_skipped }} skipped (overlap or excluded activity) · {{ result.invalid or 0 }} unreadable or unsupported</p>{% endif %}
+{% if result and (result.activities_skipped or result.invalid) %}<p class="notice" role="status">{{ result.activities_skipped }} skipped (already saved, overlapping or excluded) · {{ result.invalid or 0 }} unreadable or unsupported</p>{% endif %}
 <section class="card stack sync-panel">
   <p class="eyebrow">Mi Fitness · Runna</p><h2>HealthySync for iPhone</h2>
   <p class="muted">Sync workouts and heart rate together through Apple Health. Review overlapping recordings and choose which one to keep.</p>
@@ -25,7 +42,7 @@
   </form>
 </section>
 <section class="card stack import-source-card strava-source">
-  <div><p class="eyebrow">1 · Running activities</p><h2>Strava account archive</h2><p class="muted">Imports FIT, GPX, TCX, splits, laps and activity streams.</p></div>
+  <div><p class="eyebrow">Running activities</p><h2>Strava account archive</h2><p class="muted">Upload your original ZIP without extracting it. Runs from 2026 onward are supported. Matching phone runs keep their distance and links. Strava heart rate can fill gaps. Uncertain matches are skipped.</p></div>
   <form action="/import" method="post" enctype="multipart/form-data" class="stack" data-loading-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="dropzone" for="archive" data-dropzone>
       <span class="drop-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m-4 4 4-4 4 4M5 20h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
@@ -38,7 +55,7 @@
 </section>
 
 <section class="card stack import-source-card health-source">
-  <div><p class="eyebrow">2 · Recovery context</p><h2>Apple Health export</h2><p class="muted">Adds sleep, resting heart rate, steps and matching workout HR aggregates. Raw samples are not sent to Gemini.</p></div>
+  <div><p class="eyebrow">Optional recovery context</p><h2>Apple Health export</h2><p class="muted">Adds sleep, resting heart rate, steps and matching workout HR aggregates. Raw samples are not sent to Gemini.</p></div>
   <form action="/import/apple-health" method="post" enctype="multipart/form-data" class="stack" data-loading-form><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="dropzone compact" for="health-archive" data-dropzone>
       <span class="drop-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M12 21s-8-4.6-8-11a4.5 4.5 0 0 1 8-2.7A4.5 4.5 0 0 1 20 10c0 6.4-8 11-8 11Z" stroke="currentColor" stroke-width="2"/></svg></span>
