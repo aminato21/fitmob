@@ -63,3 +63,18 @@ All production table contents matched the fresh pre-deployment backup; integrity
 and foreign-key checks passed. Exact public asset hashes and authenticated page
 boundaries were checked over HTTPS. Source publication includes the restored
 project on GitHub main; it excludes backups, secrets and local preview records.
+
+## October 1 frontend upgrade
+
+All 62 existing tests passed after the layout changes using a fresh workspace
+temporary directory. Browser layout checks covered nine screens at 320 pixels
+without horizontal overflow, plus 390-pixel phone and 1040-pixel desktop views.
+Both themes, Coach starter question/input count, and expandable plan stages and
+completion history were checked. The preview uses synthetic records and has
+Gemini disabled. No production records or settings were changed. See
+UI_UPGRADE.md for the local revision and its publication status.
+
+The follow-up refinement passes 63 tests. A regression case checks active-plan
+progress after replacing a plan, confirming a run and undoing that link, while
+retaining historical completions. Plan disclosures, Coach history, the composer
+shortcut, mobile text size and Back navigation were checked in the local preview.

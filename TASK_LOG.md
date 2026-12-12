@@ -48,3 +48,26 @@ same Fly machine/volume/resources, and checked every production table unchanged,
 eleven deployed file hashes, public assets and authentication. Published the
 restored complete source project to GitHub main, preserving the existing history
 without a force update. Private workspace files and credentials are excluded.
+
+## October 1, 2026 — frontend upgrade preview
+
+Consolidated theme styling and upgraded Dashboard, Plan and Coach hierarchy.
+Moved upload notices below the next session, shared the session presentation,
+added expandable plan stages and Coach starter questions/character counting,
+and simplified navigation on phone and desktop. Preserved existing forms,
+CSRF fields, provider settings and completion/proposal workflows. Versioned
+public assets and shell cache v17 prevent mixed cached styles.
+
+All 62 tests passed. Reviewed narrow and standard phone widths and desktop,
+light/dark themes, conversation input and plan disclosures using local synthetic
+data. This redesign is local; no Fly release or GitHub publication was made.
+
+### Further UI refinement
+
+Added active-sequence progress, explicit complete/next/upcoming stage states,
+compact refresh controls and a completion history list. Warm-up and primary
+session actions are visible before the supporting explanation. Coach collapses
+older messages above the latest exchange and links directly to the composer.
+Phone form text is 16 pixels; browser Back restores busy form controls. Public
+asset/cache version is now 20. All 63 tests pass, including progress counts
+that exclude archived plans and respond correctly to an undone completion.

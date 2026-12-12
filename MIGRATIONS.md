@@ -102,3 +102,12 @@ current database separately before any restoration. Do not delete the volume.
 
 The deployed `/api/backup` now uses SQLite's backup API and
 integrity validation, and bundles the snapshot with private exports.
+
+## Optional iPhone sync
+
+Before deploying, use the existing SQLite backup and verification procedure.
+Startup adds phone_pairing (revocable token hash and last delivery time) and
+phone_runs (recording fingerprints, candidate summaries and pinned choice).
+Existing IDs, links and accounts remain intact. The receiver rejects requests
+until the authenticated owner pairs a phone. Rolling back the app leaves both
+tables unused. Disconnect first to invalidate the token before a later upgrade.

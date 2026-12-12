@@ -28,7 +28,7 @@ at `../../work/runstead-venv`. Its preview uses port 8765 and synthetic runs.
 
 ## Your phone workflow
 
-1. Import a Strava account-download ZIP at **More → Import**.
+1. Open **More → Import**. Pair your iPhone, add individual activity files or import a Strava account ZIP.
 2. Select **Review completed sessions**, choose an imported run for a session,
    and confirm. Importing alone completes nothing. A run can complete one session.
 3. Dashboard and Plan show the earliest unfinished session, its distance ceiling,
@@ -50,14 +50,56 @@ Only public assets and the offline screen are cached. Private pages, replies,
 and API responses use network requests and `Cache-Control: no-store, private`.
 Offline mode does not display cached health or conversation data.
 
+## Free iPhone sync
+
+Keep Mi Fitness → Strava as it is. In Mi Fitness, open Profile → Third-party
+data → Health. Verify a completed run has distance in Health. If the watch
+doesn't write workouts, try [Strava → Send to Health](https://support.strava.com/en-us/articles/15402024-apple-health-and-strava)
+instead. To include the backup recording, enable Runna → Connected Apps &
+Devices → Apple Health → Sync Completed Workouts. Check for Health permissions.
+
+On an HTTPS deployment with owner login, open **Import → Set up or review
+iPhone sync**. Create a token. In [Pulse Commit](https://pulsecommit.app/),
+enable Workouts only, use Webhook as the only destination, and paste the
+displayed address and token into the URL and Bearer token fields. Test the
+connection and export a day containing a run. Check Dashboard. In iPhone
+Shortcuts, schedule Export Last Day daily with Webhook only and Run Immediately.
+Locked phones and iOS scheduling can delay or prevent delivery. Retry from
+Pulse Commit after unlocking. This route requires no Strava developer app.
+Existing Fly usage and network costs still apply.
+
+The webhook accepts Pulse Commit 1.0 daily exports under 1 MiB. It saves
+running summaries from 2026 onward with positive distance and elapsed time,
+including average and maximum heart rate when present. Raw samples, names,
+routes, extra health categories and message text are discarded. Watch and
+Runna source labels are absent. With starts within five minutes and at least
+80% overlap of the shorter run, one run counts. Among similar durations
+(within 5% of the longest), a recording with HR wins. Review alternatives on
+the pairing page. A manual selection sticks and never splices HR across runs.
+Separate workouts, ambiguous overlaps or inaccurate device clocks need review.
+Pairing grants upload access only. Disconnect revokes future writes and keeps
+imported history. The app stores a hash of the random token.
+
+For GPS streams and lap data use Strava on the web → activity → … → Export
+Original. Upload up to 10 running FIT, TCX or GPX files, including gzip, each
+up to 8 MiB uncompressed. Unlabeled GPX is treated as running. Existing overlaps
+are skipped. A later Strava ZIP can enrich a matching phone run if it preserves
+duration and HR and you have not pinned a different recording. The internal
+activity ID stays stable for check-ins and session links.
+
 ## Gemini and privacy
 
-AI is optional. `AI_PROVIDER=none` sends no coach requests. To use the existing
-Google configuration, set `AI_PROVIDER=gemini` and retain the existing
-`GEMINI_API_KEY`; the configured default is `AI_MODEL=gemini-3.5-flash`.
-This work does not change Google billing or provision another service.
-Google documents [structured outputs for this model](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash)
-and the [JSON Schema API](https://ai.google.dev/gemini-api/docs/structured-output).
+AI is optional. `AI_PROVIDER=none` sends no coach requests. To use
+[Gemini 4 Hydrogen](https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen),
+verify the key's project shows **Free Tier** in [AI Studio](https://aistudio.google.com/projects).
+Set `AI_PROVIDER=gemini` and `GEMINI_FREE_API_KEY` in private settings. This
+overrides the legacy key and model for both chat and planning. There is no
+fallback to a second key on errors. Leave the legacy key unset for a free-only
+installation. Existing installations without the new key retain their settings.
+The variable name cannot enforce the project's billing tier. A billed key can
+incur charges. Google may use free-tier inputs and outputs for product
+improvement. Review [pricing and data handling](https://aistudio.google.com/docs/pricing#gemini-4-hydrogen)
+before enabling. Never commit keys to source control.
 
 Each generation makes one provider attempt with a 30-second total deadline.
 There is no preview-model cascade or automatic alternative-model request.

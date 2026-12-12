@@ -46,5 +46,13 @@ a synthetic live Gemini structured response passed. See DEPLOYMENT.md.
 Release v29 fixes light-mode colors and publishes the restored project to GitHub
 main. Physical iPhone/Safari and the owner's
 authenticated import/chat flow still need checking in that environment. Native applications, automatic syncing,
-public accounts, a full redesign, and new hosting/storage services are outside
+public accounts and new hosting/storage services are outside
 this phase. Keep the existing Google project and billing configuration.
+
+## October 1 frontend upgrade
+
+The owner requested a UI upgrade after the v29 release. The local project now
+uses a consolidated visual system, clearer next-session cards, expandable plan
+stages, and a simpler Coach screen in both themes. This revision is a local
+preview; Fly v29 and GitHub's September 29 publication remain the last deployed
+baseline. See UI_UPGRADE.md for scope and verification.
