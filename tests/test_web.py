@@ -60,6 +60,9 @@ def test_mobile_dashboard_and_all_requested_pages(tmp_path, monkeypatch):
         dashboard = client.get("/dashboard")
         assert "Easy evening run" in dashboard.text
         assert "Next planned session" in dashboard.text
+        assert "<title>Dashboard · Runstead</title>" in dashboard.text
+        assert 'href="/import/phone"' in dashboard.text
+        assert 'class="progress-ring" style="--value:0' in dashboard.text
         assert "/manifest.json" in dashboard.text
         assert "/static/app.js" in dashboard.text
 
@@ -72,6 +75,9 @@ def test_dashboard_analysis_form_uses_deterministic_fallback(
         response = client.post("/analysis/run", data={"csrf_token":client.cookies.get("runstead_csrf"), "request_id":"test-analysis-request-001"})
         assert response.status_code == 200
         assert "Review your proposal" in response.text
+        assert "<title>Review proposal · Runstead</title>" in response.text
+        assert response.text.count("Accept this plan") == 1
+        assert response.text.index("Stage 4") < response.text.index("Accept this plan")
         assert (tmp_path / "exports" / "ai_safe_payload.json").exists()
 
 
