@@ -1,8 +1,5 @@
 (() => {
   const root = document.documentElement;
-  const storedTheme = localStorage.getItem("runstead-theme");
-  root.dataset.theme = storedTheme || "dark";
-
   const themeButton = document.querySelector("[data-theme-toggle]");
   const themeColor = document.querySelector('meta[name="theme-color"]');
   if (themeButton) {
@@ -10,12 +7,12 @@
       const light = root.dataset.theme === "light";
       themeButton.setAttribute("aria-label", light ? "Use dark theme" : "Use light theme");
       themeButton.dataset.mode = light ? "light" : "dark";
-      if (themeColor) themeColor.content = light ? "#f4f5ef" : "#101714";
+      if (themeColor) themeColor.content = light ? "#f4f7fc" : "#0a1733";
     };
     updateLabel();
     themeButton.addEventListener("click", () => {
       root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
-      localStorage.setItem("runstead-theme", root.dataset.theme);
+      try { localStorage.setItem("runstead-theme", root.dataset.theme); } catch {}
       updateLabel();
       window.dispatchEvent(new Event("runstead-theme-change"));
     });
@@ -40,38 +37,23 @@
     });
     updateCount();
   }
-  document.querySelectorAll("[data-count]").forEach((node) => {
-    const target = Number(node.dataset.count);
-    const decimals = Number(node.dataset.decimals || 0);
-    const suffix = node.dataset.suffix || "";
-    if (!Number.isFinite(target) || reduced) {
-      node.textContent = `${target.toFixed(decimals)}${suffix}`;
-      return;
-    }
-    const start = performance.now();
-    const animate = (now) => {
-      const progress = Math.min(1, (now - start) / 750);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      node.textContent = `${(target * eased).toFixed(decimals)}${suffix}`;
-      if (progress < 1) requestAnimationFrame(animate);
-    };
-    requestAnimationFrame(animate);
-  });
+  for (const form of document.querySelectorAll("form[data-confirm]")) {
+    form.addEventListener("submit", event => {
+      if (!window.confirm(form.dataset.confirm)) event.preventDefault();
+    });
+  }
 
-  const revealObserver = "IntersectionObserver" in window
-    ? new IntersectionObserver((entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
-            revealObserver.unobserve(entry.target);
-          }
-        });
-      }, { threshold: 0.08 })
-    : null;
-  document.querySelectorAll(".reveal").forEach((node) => {
-    if (revealObserver && !reduced) revealObserver.observe(node);
-    else node.classList.add("is-visible");
-  });
+  // Keep the bottom bar out of the keyboard's way in Safari and standalone mode.
+  if (window.visualViewport) {
+    const updateKeyboard = () => {
+      const typing = document.activeElement.matches("input,textarea");
+      const shrunk = window.visualViewport.height < window.innerHeight * .78;
+      root.classList.toggle("editing", typing && shrunk && window.visualViewport.scale === 1);
+    };
+    window.visualViewport.addEventListener("resize", updateKeyboard);
+    document.addEventListener("focusin", updateKeyboard);
+    document.addEventListener("focusout", () => requestAnimationFrame(updateKeyboard));
+  }
 
   const palette = () => {
     const styles = getComputedStyle(root);
@@ -102,7 +84,7 @@
     canvas.height = height * ratio;
     ctx.scale(ratio, ratio);
     const colors = palette();
-    const pad = { left: 34, right: 10, top: 14, bottom: 28 };
+    const pad = { left: 34, right: 26, top: 14, bottom: 28 };
     const chartW = width - pad.left - pad.right;
     const chartH = height - pad.top - pad.bottom;
     const values = data.map((item) => Number(item.value)).filter(Number.isFinite);
@@ -116,7 +98,7 @@
     ctx.clearRect(0, 0, width, height);
     ctx.strokeStyle = colors.line;
     ctx.fillStyle = colors.text;
-    ctx.font = '10px "Segoe UI Variable Text", "Segoe UI", sans-serif';
+    ctx.font = '12px system-ui';
     ctx.lineWidth = 1;
     for (let i = 0; i < 4; i++) {
       const gy = pad.top + (chartH / 3) * i;
@@ -212,7 +194,7 @@
       const value = Number(nearest.item.value);
       const shown = Number.isInteger(value) ? value : value.toFixed(2);
       tooltip.textContent = `${nearest.item.label}: ${shown} ${chartUnit(canvas)}`.trim();
-      tooltip.style.left = `${Math.max(46, Math.min(rect.width - 46, nearest.x))}px`;
+      tooltip.style.left = `${Math.max(82, Math.min(rect.width - 82, nearest.x))}px`;
       tooltip.style.top = `${Math.max(30, nearest.y)}px`;
       tooltip.classList.add("visible");
     };
@@ -223,36 +205,6 @@
     });
     document.addEventListener("pointerdown", (event) => {
       if (!wrap.contains(event.target)) tooltip.classList.remove("visible");
-    });
-  });
-
-  const weekTabs = [...document.querySelectorAll("[data-week-tab]")];
-  const activateWeek = (button) => {
-    const week = button.dataset.weekTab;
-    weekTabs.forEach((item) => {
-      const selected = item === button;
-      item.classList.toggle("active", selected);
-      item.setAttribute("aria-selected", String(selected));
-      item.tabIndex = selected ? 0 : -1;
-    });
-    document.querySelectorAll("[data-week-panel]").forEach((panel) => {
-      const selected = panel.dataset.weekPanel === week;
-      panel.classList.toggle("active", selected);
-      panel.hidden = !selected;
-    });
-  };
-  weekTabs.forEach((button, index) => {
-    button.addEventListener("click", () => activateWeek(button));
-    button.addEventListener("keydown", (event) => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      let next = index;
-      if (event.key === "ArrowLeft") next = (index - 1 + weekTabs.length) % weekTabs.length;
-      if (event.key === "ArrowRight") next = (index + 1) % weekTabs.length;
-      if (event.key === "Home") next = 0;
-      if (event.key === "End") next = weekTabs.length - 1;
-      activateWeek(weekTabs[next]);
-      weekTabs[next].focus();
     });
   });
 

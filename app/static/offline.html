@@ -2,23 +2,26 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101714">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a1733">
   <title>Runstead · Offline</title>
-  <link rel="stylesheet" href="/static/app.css?v=20">
+  <link rel="stylesheet" href="/static/app.css?v=35">
   <script>
-    const initialTheme = localStorage.getItem("runstead-theme") || "dark";
+    let preference;
+    try { preference = localStorage.getItem("runstead-theme"); } catch {}
+    const initialTheme = ["dark", "light"].includes(preference) ? preference :
+      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     document.documentElement.dataset.theme = initialTheme;
-    document.querySelector('meta[name="theme-color"]').content = initialTheme === "light" ? "#f4f5ef" : "#101714";
+    document.querySelector('meta[name="theme-color"]').content = initialTheme === "light" ? "#f4f7fc" : "#0a1733";
   </script>
 </head>
 <body>
-  <main class="shell">
-    <section class="card stack" style="margin-top:20vh">
-      <p class="eyebrow">Offline</p>
-      <h1>Runstead is waiting for your computer.</h1>
-      <p class="muted">Reconnect to the same Wi-Fi and start the local Runstead server, then try again.</p>
-      <a class="button" href="/dashboard">Try dashboard again</a>
+  <main class="auth-shell">
+    <section class="card stack">
+      <div class="brand"><img src="/static/icon-192.png" width="36" height="36" alt="">Runstead</div>
+      <h1>You’re offline</h1>
+      <p>Check your connection and try again. Your private runs are kept on the server.</p>
+      <a class="button" href="/dashboard">Try again</a>
     </section>
   </main>
 </body>
