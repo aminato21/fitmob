@@ -1,24 +1,30 @@
 {% extends "base.html" %}
 {% block title %}Runs · Runstead{% endblock %}
 {% block content %}
-<header class="page-intro editorial-intro"><p class="eyebrow">{{ current_year }} field log</p><h1>Your running log.</h1><p class="muted">Walking included. Progress is the work you can repeat.</p></header>
-<form action="/activities" method="get" class="search-bar reveal">
+<header class="page-intro intro-row"><h1>Runs</h1><a class="quiet-link" href="/import">Import runs +</a></header>
+<form action="/activities" method="get" class="search-bar">
   <label class="sr-only" for="activity-search">Search runs</label>
   <input id="activity-search" name="q" type="search" value="{{ query }}" placeholder="Search name, date, type…">
   <button class="primary" type="submit">Search</button>
 </form>
-<p class="muted result-count">{{ total_results }} matching run{{ '' if total_results == 1 else 's' }}</p>
+{% if query %}<a class="quiet-link" href="/activities">Clear search</a>{% endif %}
+<p class="muted result-count">{{ total_results }} {{ 'matching ' if query else '' }}run{{ '' if total_results == 1 else 's' }}</p>
 {% if not activities %}
-<div class="card stack reveal"><h2>No matching runs</h2><p class="muted">Try a shorter search or import your archive.</p><a class="button" href="/import">Import data</a></div>
+<div class="card stack"><h2>No {{ 'matching ' if query else '' }}runs</h2><p class="muted">Try a shorter search or import your archive.</p><a class="button" href="/import">Import data</a></div>
 {% else %}
 <div class="stack">
 {% for activity in activities %}
-  <a class="card activity-card run-log-card reveal" href="/activity/{{ activity.id }}">
+  <a class="card activity-card run-log-card" href="/activity/{{ activity.id }}">
     <div class="activity-top">
-      <div><p class="eyebrow">{{ activity._date }}</p><h3>{{ activity.name or 'Run' }}</h3><span class="muted">{{ activity.day_of_week }} · {{ activity.sport_type }}</span></div>
+      <div><p class="eyebrow">{{ activity._date }}</p><h2>{{ activity.name or 'Run' }}</h2><span class="muted">{{ activity.day_of_week }} · {{ activity.sport_type }}</span></div>
       <span class="badge {{ 'warn' if activity.injury_risk_flag else activity.effort_guess }}">{{ activity.session_type_guess|replace('_', ' ') }}</span>
     </div>
-    <div class="facts"><span><strong>{{ activity.distance_km|number }}</strong> km</span><span>{{ activity.moving_time_sec|duration }}</span><span>{{ activity.pace_min_per_km or '—' }} /km</span><span>{{ activity.estimated_walk_break_count if activity.estimated_walk_break_count is not none else '—' }} walk breaks</span><span>{{ (activity.average_heartrate|number(0) ~ ' bpm') if activity.average_heartrate is not none else 'No HR' }}{% if activity.hr_coverage_percent is not none %} · {{ activity.hr_coverage_percent }}% coverage{% endif %}</span>{% if activity.perceived_effort is not none %}<span>Felt {{ activity.perceived_effort }}/10</span>{% endif %}</div>
+    <dl class="run-metrics">
+      <div><dt>Distance</dt><dd>{{ activity.distance_km|number }} km</dd></div>
+      <div><dt>Moving</dt><dd>{{ activity.moving_time_sec|duration }}</dd></div>
+      <div><dt>Pace /km</dt><dd>{{ activity.pace_min_per_km or '—' }}</dd></div>
+    </dl>
+    <div class="run-notes"><span>{{ activity.estimated_walk_break_count if activity.estimated_walk_break_count is not none else '—' }} walk breaks</span><span class="heart">{{ (activity.average_heartrate|number(0) ~ ' bpm') if activity.average_heartrate is not none else 'No HR' }}{% if activity.hr_coverage_percent is not none %} · {{ activity.hr_coverage_percent }}% coverage{% endif %}</span>{% if activity.perceived_effort is not none %}<span>Felt {{ activity.perceived_effort }}/10</span>{% endif %}</div>
   </a>
 {% endfor %}
 </div>

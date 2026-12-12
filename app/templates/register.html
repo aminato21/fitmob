@@ -1,27 +1,27 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101714">
+  <meta name="theme-color" content="#0a1733">
   <title>Register Owner · Runstead</title>
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <link rel="stylesheet" href="/static/app.css?v=20">
+  <link rel="stylesheet" href="/static/app.css?v=35">
   <script>
-    const initialTheme = localStorage.getItem("runstead-theme") || "dark";
+    let preference;
+    try { preference = localStorage.getItem("runstead-theme"); } catch {}
+    const initialTheme = ["dark", "light"].includes(preference) ? preference :
+      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     document.documentElement.dataset.theme = initialTheme;
-    document.querySelector('meta[name="theme-color"]').content = initialTheme === "light" ? "#f4f5ef" : "#101714";
+    document.querySelector('meta[name="theme-color"]').content = initialTheme === "light" ? "#f4f7fc" : "#0a1733";
   </script>
 </head>
 <body>
   <main class="auth-shell">
     <section class="card auth-card">
-      <div class="brand auth-brand">
-        <span class="brand-mark" aria-hidden="true">↗</span>
-        Runstead
-      </div>
-      <p class="eyebrow">First-Time Setup</p>
-      <h1>Create the owner account.</h1>
+      <div class="starting-line"><div class="brand"><img src="/static/icon-192.png" alt="" width="36" height="36">Runstead</div>{% include "_track.html" %}</div>
+      <div class="auth-body stack">
+      <h1>Create your account</h1>
       <p class="muted">Registration closes permanently after this account is created.</p>
       {% if error %}
       <div class="notice danger" role="alert">{{ error }}</div>
@@ -41,6 +41,7 @@
         </div>
         <button class="primary" type="submit">Create Owner Account</button>
       </form>
+      </div>
     </section>
   </main>
 </body>

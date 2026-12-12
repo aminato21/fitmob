@@ -2,6 +2,7 @@
 {% block title %}iPhone sync · Runstead{% endblock %}
 {% block content %}
 <header class="page-intro editorial-intro"><p class="eyebrow"><a href="/import">Import</a> / iPhone</p><h1>iPhone sync</h1><p class="muted">One HealthySync connection for runs and heart rate.</p></header>
+<div class="actions"><a class="quiet-link" href="#heart">Heart rate ↓</a><a class="quiet-link" href="#parts">Interrupted runs ↓</a></div>
 <section class="card stack" id="heart">
 <p class="eyebrow">HealthySync · {{ 'Connected' if heart and heart.last_contact else 'Setup' }}</p>
 {% if heart_token %}
@@ -9,7 +10,7 @@
 <input aria-label="HealthySync token" value="{{ heart_token }}" readonly autocomplete="off">
 <p>Paste it into Auth token. This upload-only token appears once.</p></div>
 {% endif %}
-<h2>{{ coverage.with_hr }} of {{ coverage.total }} runs have heart rate</h2>
+<h2>{% if coverage.total %}{{ coverage.with_hr }} of {{ coverage.total }} runs have heart rate{% else %}Waiting for your first phone run{% endif %}</h2>
 {% if coverage.total %}<progress aria-label="Phone runs with heart rate" value="{{ coverage.with_hr }}" max="{{ coverage.total }}"></progress>{% endif %}
 {% if heart %}
 <div class="facts">
@@ -28,14 +29,14 @@
 </ol>
 <p class="muted">The first sync can send the full history of the selected categories. Runstead saves running summaries from 2026 onward and heart rates during runs. Unmatched readings are buffered for up to 72 hours before cleanup. Daily averages are excluded.</p>
 </details>
-<label>Backend URL<input aria-label="HealthySync backend URL" readonly value="{{ backend }}"></label>
+<label>Backend URL<input aria-label="Backend URL for HealthySync" readonly value="{{ backend }}"></label>
 {% if can_pair %}
-{% if not heart_token %}<form method="post" action="/import/phone/heart/pair"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="primary">{{ 'Replace HealthySync token' if heart else 'Create HealthySync token' }}</button></form>{% endif %}
-{% if heart %}<form method="post" action="/import/phone/heart/disconnect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Disconnect HealthySync</button></form>{% endif %}
+{% if not heart_token %}<form method="post" {% if heart %}data-confirm="Replace the current token? You will need to update HealthySync on your iPhone."{% endif %} action="/import/phone/heart/pair"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="primary">{{ 'Replace HealthySync token' if heart else 'Create HealthySync token' }}</button></form>{% endif %}
+{% if heart %}<form method="post" data-confirm="Disconnect HealthySync? Future uploads will stop until you pair again." action="/import/phone/heart/disconnect"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Disconnect HealthySync</button></form>{% endif %}
 {% else %}<p>Pairing requires owner login on the hosted app.</p>{% endif %}
 </section>
 {% if recent %}
-<section class="card stack"><p class="eyebrow">Exercise heart rate</p><h2>Recent phone runs</h2>
+<section class="card stack phone-runs"><p class="eyebrow">Exercise heart rate</p><h2>Recent phone runs</h2>
 {% for r in recent %}
 <a href="/activity/{{ r.id }}"><strong>{{ r.start_date_local[:10] }} · {{ (r.distance_m / 1000)|number(2) }} km</strong><br>
 {% if r.avg_hr %}{{ r.avg_hr|number(0) }} bpm average{% if r.peak %} · {{ r.peak|number(0) }} peak{% endif %}{% if r.samples %} · {{ r.samples }} readings{% else %} · Summary{% endif %}{% else %}No matching heart rate yet{% endif %}</a>
@@ -50,7 +51,7 @@
 <div class="stack">
 <a href="/activity/{{ identity }}"><strong>{{ run.start_date_local[:10] }} · {{ (run.distance/1000)|number(2) }} km</strong></a>
 <span>{{ run._parts|length }} parts · {{ run.elapsed_time|duration }} elapsed · {{ run._gap_seconds|duration }} unrecorded</span>
-<form method="post" action="/import/phone/undo/{{ identity }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Undo join</button></form>
+<form method="post" data-confirm="Keep the recording parts separate on future imports?" action="/import/phone/undo/{{ identity }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="button secondary">Undo join</button></form>
 </div>
 {% else %}<p>No joined runs.</p>{% endfor %}
 {% if joined %}<p class="muted">Undo keeps these parts separate on repeat imports. A check-in or confirmed session stays with the original run.</p>{% endif %}
