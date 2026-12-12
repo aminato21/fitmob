@@ -58,21 +58,30 @@ doesn't write workouts, try [Strava → Send to Health](https://support.strava.c
 instead. To include the backup recording, enable Runna → Connected Apps &
 Devices → Apple Health → Sync Completed Workouts. Check for Health permissions.
 
-On an HTTPS deployment with owner login, open **Import → Set up or review
-iPhone sync**. Create a token. In [Pulse Commit](https://pulsecommit.app/),
-enable Workouts only, use Webhook as the only destination, and paste the
-displayed address and token into the URL and Bearer token fields. Test the
-connection and export a day containing a run. Check Dashboard. In iPhone
-Shortcuts, schedule Export Last Day daily with Webhook only and Run Immediately.
-Locked phones and iOS scheduling can delay or prevent delivery. Retry from
-Pulse Commit after unlocking. This route requires no Strava developer app.
-Existing Fly usage and network costs still apply.
+Use [HealthySync](https://apps.apple.com/app/id6776575569) for both types of data.
+Open **Import → iPhone sync → Create HealthySync token** on an HTTPS deployment
+with owner login. Choose **My own backend** in HealthySync. Enter the Runstead
+origin (no path), paste the token alone into **Auth token** and tap **Save and Test**.
+Select **Workouts** and **Heart rate** only. Leave routes off. Grant both read
+permissions and run **Keep Screen On & Sync** with the phone unlocked. Leave
+background sync enabled. iOS schedules delivery. The initial import can include
+the complete history of both selected categories. Historical Sync can provide
+daily averages which cannot establish exercise heart rate.
 
-The webhook accepts Pulse Commit 1.0 daily exports under 1 MiB. It saves
-running summaries from 2026 onward with positive distance and elapsed time,
-including average and maximum heart rate when present. Raw samples, names,
-routes, extra health categories and message text are discarded. Watch and
-Runna source labels are absent. A continuous recording spanning shorter
+The previous Pulse Commit webhook and its pairing screens have been retired.
+Disable its Shortcuts automation. Startup clears the legacy upload token hash,
+preserves all phone recordings, and adds last-workout tracking and a temporary
+readings table in the existing SQLite database. No new service is required.
+Imported workout history is independent of deletions on the phone. Changes
+to individual heart-rate samples, including deletions, update derived averages.
+
+Runstead accepts authenticated HealthySync v1 and v2 batches up to 1 MiB and
+1,000 records. Only running workouts from 2026 onward with a distance are
+imported. Save and Test confirms connectivity. Check the separate workout
+and reading timestamps and recent runs for evidence of a real import.
+Names, routes, source labels and unrelated metadata are excluded from storage.
+
+A continuous recording spanning shorter
 recordings supplies the distance and time, even if it arrives later. Otherwise
 Runstead joins successive phone runs with positive gaps up to 120 seconds.
 Distance and moving time count only the recorded parts. Elapsed time spans
@@ -82,7 +91,8 @@ Pinned choices, conflicting check-ins or confirmed links, and manually
 imported health summaries prevent automatic joins. A single linked activity
 keeps its identity and any check-in when joined or restored.
 
-The run page shows the average of timestamped readings within the workout.
+The run page shows workout average and peak heart rate when available.
+Missing statistics are calculated from readings inside the selected run.
 Estimated coverage is the share of elapsed time in 30-second bins containing
 readings. No readings are invented for gaps. Without samples, available
 non-overlapping part averages can supply a duration-weighted estimate.
@@ -100,25 +110,15 @@ are skipped. A later Strava ZIP can enrich a matching phone run if it preserves
 duration and HR and you have not pinned a different recording. The internal
 activity ID stays stable for check-ins and session links.
 
-## Optional heart rate for phone runs
+## Heart-rate storage
 
-Pulse Commit can omit heart rate when Health stores the readings separately.
-Keep it connected for workouts. In Runstead open **Import → iPhone sync →
-Create heart-rate token**. In [HealthySync](https://apps.apple.com/app/id6776575569)
-choose **My own backend**, enter the Runstead HTTPS origin without a path, paste
-the new token in **Auth token**, and choose **Save and Test**. Use only Heart rate.
-Keep GPS, hosted storage and all other categories off. Start **Keep Screen On & Sync**
-for the initial import. Its incremental sync sends individual readings. Daily
-summaries cannot reconstruct workout heart rate. Background timing depends on iOS.
-
-The phone may send the complete permitted heart-rate history. The authenticated
-upload endpoint retains individual timestamped readings during selected phone runs
-and buffers recent readings for 72 hours to accommodate late workouts. Unmatched
-expired readings are purged on startup, the phone settings page or the first sync
-of each UTC hour. Disconnecting HealthySync revokes upload access and drops unmatched
-readings, preserving matched history. A 200,000-sample cap bounds storage. Raw
-readings and identifiers are excluded from coach prompts. No additional service
-or volume is required. Use the iPhone sync page to verify coverage after import.
+Runstead retains timestamped readings inside phone runs. Recent readings can
+wait up to 72 hours for late workouts. Older unmatched readings sent before
+workouts are staged for up to 72 hours after receipt, with a 200,000-reading
+limit favoring recent timestamps. Cleanup runs at startup, on the iPhone sync
+page and at the first upload of each UTC hour. Disconnect revokes the token
+and clears unmatched readings. The main sample table is capped at 200,000
+readings. Raw samples and identifiers are excluded from coach prompts.
 
 ## Gemini and privacy
 
