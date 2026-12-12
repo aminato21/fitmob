@@ -1,8 +1,8 @@
-const CACHE = "runstead-shell-v15";
+const CACHE = "runstead-shell-v21";
 const SHELL = [
   "/offline",
-  "/static/app.css",
-  "/static/app.js",
+  "/static/app.css?v=20",
+  "/static/app.js?v=21",
   "/static/manifest.json",
   "/static/icon-192.png",
   "/static/icon-512.png"

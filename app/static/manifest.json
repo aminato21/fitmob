@@ -5,8 +5,8 @@
   "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#080c0e",
-  "theme_color": "#080c0e",
+  "background_color": "#101714",
+  "theme_color": "#101714",
   "orientation": "portrait-primary",
   "icons": [
     {

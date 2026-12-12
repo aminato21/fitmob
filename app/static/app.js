@@ -10,7 +10,7 @@
       const light = root.dataset.theme === "light";
       themeButton.setAttribute("aria-label", light ? "Use dark theme" : "Use light theme");
       themeButton.dataset.mode = light ? "light" : "dark";
-      if (themeColor) themeColor.content = light ? "#eeeae0" : "#080c0e";
+      if (themeColor) themeColor.content = light ? "#f4f5ef" : "#101714";
     };
     updateLabel();
     themeButton.addEventListener("click", () => {
@@ -22,6 +22,24 @@
   }
 
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const question = document.getElementById("coach-question");
+  const messageCount = document.querySelector("[data-message-count]");
+  if (question) {
+    const updateCount = () => {
+      if (messageCount) messageCount.textContent = question.value.length.toLocaleString();
+    };
+    question.addEventListener("input", updateCount);
+    window.addEventListener("pageshow", () => requestAnimationFrame(updateCount));
+    document.querySelectorAll("[data-coach-prompt]").forEach((button) => {
+      button.addEventListener("click", () => {
+        question.value = button.dataset.coachPrompt;
+        updateCount();
+        question.focus();
+        question.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+      });
+    });
+    updateCount();
+  }
   document.querySelectorAll("[data-count]").forEach((node) => {
     const target = Number(node.dataset.count);
     const decimals = Number(node.dataset.decimals || 0);
@@ -238,14 +256,36 @@
     });
   });
 
+  const busyButtons = new Map();
   document.querySelectorAll("[data-loading-form]").forEach((form) => {
     form.addEventListener("submit", () => {
       const overlay = document.querySelector(".loading-overlay");
       if (overlay) overlay.classList.add("active");
       const button = form.querySelector('button[type="submit"], button:not([type])');
-      if (button) { button.disabled = true; button.textContent = button.dataset.loadingText || "Working…"; }
+      const status = overlay?.querySelector("[data-loading-status]");
+      if (status) status.textContent = button?.dataset.loadingText || "Working on your request…";
+      if (button) {
+        busyButtons.set(button, [...button.childNodes].map((node) => node.cloneNode(true)));
+        button.disabled = true;
+        button.textContent = button.dataset.loadingText || "Working…";
+      }
     });
   });
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    document.querySelector(".loading-overlay")?.classList.remove("active");
+    busyButtons.forEach((children, button) => {
+      button.replaceChildren(...children);
+      button.disabled = false;
+    });
+    busyButtons.clear();
+  });
+  const openLinkedDisclosure = () => {
+    const target = document.getElementById(window.location.hash.slice(1));
+    if (target?.tagName === "DETAILS") target.open = true;
+  };
+  window.addEventListener("hashchange", openLinkedDisclosure);
+  openLinkedDisclosure();
 
   document.querySelectorAll("[data-dropzone]").forEach((dropzone) => {
     const fileInput = dropzone.querySelector("[data-file-input]");
@@ -256,11 +296,12 @@
     dropzone.addEventListener("drop", (event) => {
       if (event.dataTransfer.files.length) {
         fileInput.files = event.dataTransfer.files;
-        if (fileLabel) fileLabel.textContent = event.dataTransfer.files[0].name;
+        fileInput.dispatchEvent(new Event("change"));
       }
     });
     fileInput.addEventListener("change", () => {
-      if (fileLabel && fileInput.files.length) fileLabel.textContent = fileInput.files[0].name;
+      if (fileLabel && fileInput.files.length) fileLabel.textContent = fileInput.files.length > 1
+        ? fileInput.files.length + " files selected" : fileInput.files[0].name;
     });
   });
 
