@@ -1,4 +1,23 @@
-# Runstead · iPhone design review
+# Runstead Coast · December 12, 2026
+
+## Applied locally
+
+The iPhone dashboard now opens on imported weekly distance. The six-week chart responds to taps and keyboard activation. Weekly totals and goal confirmations are independent. A match changes the next session and confirmed count without changing distance. Weeks start on Monday using the owner's Casablanca calendar. When the current week is incomplete, the comparison covers the same weekdays. Comparisons require an imported distance in both periods.
+
+Runs show timed heart-rate samples from HealthySync or a compatible imported stream in 30-second intervals. Hatching marks intervals with no readings. Review recordings lists the intervals and explains the source of the average. When only a workout summary or averages for segments exist, the page preserves those values without drawing a trace. A gap is an estimate at the interval resolution. Device identities are not inferred.
+
+Plan uses the stored session order, actual warm-up and walking instructions, a segmented progress indicator and explicit match and undo controls. Coach compares logged distance when comparable and keeps conversation history, safe form submissions and proposal review. The comparison is calculated locally and kept separate from generated answers.
+
+The day and night illustration, Barlow Condensed, Inter and SVG marks ship with the app. License notices are under app/static. The shell cache is v36. Private pages remain outside the service worker cache. The separate ZIP enrichment update adds a SQLite table for Strava supplements. No account change, billing change or new service is needed.
+
+## Verification
+
+- Run `python -m pytest -q` in the project environment. Coverage includes equal weekday comparisons, incomplete histories, confirmation, corrections, time-bounded sample queries and unfilled gaps.
+- Local mobile WebKit checks used synthetic data at widths from 320 to 1280 CSS pixels, both themes, and enlarged text. The import, match, undo, coach fallback, chat history and proposal review flows used isolated SQLite files.
+- Before release, verify physical iPhone safe areas, VoiceOver, the keyboard and background sync with the owner's phone. The local browser run used the offline provider setting.
+
+## Earlier design review
+
 
 12 December 2026 · Findings refer to the HealthySync release (927616c).
 

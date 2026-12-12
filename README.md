@@ -1,5 +1,12 @@
 # Runstead
 
+### Importing a Strava archive alongside iPhone sync
+
+Open More → Import files → Strava account archive. Upload each original ZIP separately. The app processes supported running activities from 2026 onward. A uniquely overlapping phone workout keeps its existing distance, check-in, recording selection and session link. Timed archive readings fill empty 30-second heart-rate intervals in that workout. Summary-only imports can supply an average without drawing a trace. The importer skips matches to multiple phone runs. Check the import results and open a matched run to review coverage. The quick upload for individual tracks skips duplicates and does not perform ZIP enrichment.
+
+Home compares imported weekly distances. Confirm an imported run in Plan → Match a run to advance your session sequence. Review proposals before accepting a new plan.
+
+
 A private, mobile web app for a beginner run/walk routine. Import your Strava
 ZIP, confirm which imported runs completed planned sessions, see the next
 unfinished session, and ask the coach questions. The default goal is consistency

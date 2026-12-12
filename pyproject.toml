@@ -39,6 +39,8 @@ app = [
   "static/*.json",
   "static/*.html",
   "static/*.png",
+  "static/*.woff2",
+  "static/*-license.txt",
 ]
 
 [tool.pytest.ini_options]

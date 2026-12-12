@@ -1,3 +1,7 @@
+## Coast and Strava heart-rate supplements · 2026-12-12
+
+Back up SQLite using its backup API and verify integrity and foreign keys before release. Startup creates the additive strava_supplements table. Original phone runs, check-ins and session links stay in place. Supplements are keyed by archive activity ID and refer to an original phone recording, so joins and splits can be recalculated. They store timed heart rate and summary values separately from HealthySync. An older release ignores this table. Retain the backup and avoid replacing a live database containing newer uploads.
+
 # Migration and deployment notes
 
 Release v28 was deployed on September 29, 2026 after a consistent production
