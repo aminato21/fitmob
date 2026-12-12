@@ -186,7 +186,7 @@ class Workflow:
 
     def latest_import(self):
         with self.db.connect() as conn:
-            row = conn.execute("SELECT created_at FROM import_events WHERE source='strava' ORDER BY id DESC LIMIT 1").fetchone()
+            row = conn.execute("SELECT created_at FROM import_events WHERE source IN ('strava','phone') ORDER BY id DESC LIMIT 1").fetchone()
         return row['created_at'] if row else None
 
     def claim(self, request_id: str, kind: str):

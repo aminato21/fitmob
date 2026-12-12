@@ -19,7 +19,7 @@ from app.analysis import (
     compute_recovery_summary,
     compute_walk_break_trend,
 )
-from app.config import Settings
+from app.config import FREE_TIER_MODEL, Settings
 from app.db import Database
 from app.exporter import make_summary
 
@@ -126,12 +126,17 @@ class GeminiProvider(AnalysisProvider):
                     raise AIProviderError("Gemini rate limit reached")
                 if response.is_error:
                     raise AIProviderError(f"Gemini returned HTTP {response.status_code}")
-                text = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+                text = self.answer_text(response)
                 return CoachAnalysis.model_validate_json(text)
         except AIProviderError:
             raise
         except Exception as exc:
             raise AIProviderError("Gemini analysis failed safely") from exc
+
+    @staticmethod
+    def answer_text(response):
+        parts = response.json()["candidates"][0]["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
     async def _request(self, model_name: str, safe_payload: dict[str, Any], *,
                        system_prompt=SYSTEM_PROMPT, response_schema=None) -> httpx.Response:
@@ -143,10 +148,13 @@ class GeminiProvider(AnalysisProvider):
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseJsonSchema": response_schema or _gemini_response_schema(),
-                "temperature": 0.2,
                 "maxOutputTokens": 8192,
             },
         }
+        if model_name == FREE_TIER_MODEL:
+            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "LOW"}
+        else:
+            body["generationConfig"]["temperature"] = 0.2
         async with httpx.AsyncClient(timeout=30, transport=self.transport) as client:
             return await client.post(url, headers={"x-goog-api-key": self.settings.gemini_api_key,
                                                    "Content-Type": "application/json"}, json=body)
@@ -189,10 +197,10 @@ async def list_gemini_models(
     if not settings.gemini_api_key:
         return {
             "status": "no_api_key",
-            "recommended_default": "gemini-3.5-flash",
+            "recommended_default": FREE_TIER_MODEL,
             "configured_model": settings.ai_model,
             "models": [],
-            "message": "Set GEMINI_API_KEY to query models available to your key.",
+            "message": "Set GEMINI_FREE_API_KEY or GEMINI_API_KEY to query your model catalog.",
         }
     models: list[dict[str, Any]] = []
     page_token: str | None = None
@@ -210,7 +218,7 @@ async def list_gemini_models(
                 if response.is_error:
                     return {
                         "status": "error",
-                        "recommended_default": "gemini-3.5-flash",
+                        "recommended_default": FREE_TIER_MODEL,
                         "configured_model": settings.ai_model,
                         "models": [],
                         "message": f"Gemini returned HTTP {response.status_code}",
@@ -237,14 +245,14 @@ async def list_gemini_models(
     except (httpx.HTTPError, ValueError):
         return {
             "status": "error",
-            "recommended_default": "gemini-3.5-flash",
+            "recommended_default": FREE_TIER_MODEL,
             "configured_model": settings.ai_model,
             "models": [],
             "message": "Could not query the Gemini model catalog.",
         }
     return {
         "status": "ok",
-        "recommended_default": "gemini-3.5-flash",
+        "recommended_default": FREE_TIER_MODEL,
         "configured_model": settings.ai_model,
         "models": sorted(models, key=lambda item: item["id"]),
         "message": (

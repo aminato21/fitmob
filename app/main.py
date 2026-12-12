@@ -18,6 +18,7 @@ from app.offline_import import import_strava_zip
 from app.strava import StravaClient, StravaError
 from app.sync import export_from_database, sync_activities
 from app.web import router as web_router
+from app.phone import PHONE_PATH, phone_router
 
 
 settings = get_settings()
@@ -62,7 +63,8 @@ async def require_login(request: Request, call_next):
     active_database = getattr(request.app.state, "database", database)
     path = request.url.path
     is_public = (
-        path == "/login"
+        (path == PHONE_PATH and request.method == "POST")
+        or path == "/login"
         or path == "/register"
         or path == "/offline"
         or path == "/manifest.json"
@@ -301,5 +303,6 @@ def import_daily_health_records(records: list[DailyHealthRecord]) -> dict[str, o
 
 
 app.include_router(web_router)
+app.include_router(phone_router)
 from app.workflow_routes import router as workflow_router
 app.include_router(workflow_router)

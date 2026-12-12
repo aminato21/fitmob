@@ -4,6 +4,7 @@ import csv
 import gzip
 import hashlib
 import io
+import json
 import math
 import re
 import statistics
@@ -616,6 +617,90 @@ def _find_info(
     return matches[0] if len(matches) == 1 else None
 
 
+def _reconcile_file(database, detail, existing_ids):
+    """Keep the linked phone/file identity when a richer archive arrives."""
+    from app.phone import overlap
+    archive_id = detail["id"]
+    if archive_id in existing_ids:
+        return True
+    with database.connect() as conn:
+        rows = conn.execute("SELECT detail_json FROM activities WHERE id < 0")
+        candidates = []
+        for record in rows:
+            old = json.loads(record[0])
+            if old.get("_archive_id") == archive_id:
+                detail.update(id=old["id"], _archive_id=archive_id)
+                return True
+            if old.get("_import_source") in {"phone", "run_file"} or "_archive_id" in old:
+                alternates = conn.execute("SELECT detail FROM phone_runs WHERE activity_id=?", (old["id"],))
+                if overlap(old, detail) or any(overlap(json.loads(item[0]), detail) for item in alternates):
+                    candidates.append(old)
+    if not candidates:
+        return True
+    if len(candidates) != 1:
+        return False
+    old = candidates[0]
+    duration = detail.get("elapsed_time") or detail.get("moving_time") or 0
+    if "_archive_id" in old or (duration and duration < .95 * (old.get("elapsed_time") or 0)):
+        return False
+    if old.get("_import_source") == "phone":
+        loses_hr = old.get("average_heartrate") and not detail.get("average_heartrate")
+        if not duration or loses_hr or database.phone_selection_pinned(old["id"]):
+            return False
+    detail.update(id=old["id"], _archive_id=archive_id)
+    return True
+
+
+def import_run_files(files: list[tuple[str, BinaryIO]], settings: Settings, database: Database):
+    from app.phone import overlap
+    if not 1 <= len(files) <= 10:
+        raise ValueError("Choose up to 10 runs at once.")
+    limit = 8 * 1024 * 1024
+    known = [row["detail"] for row in database.all_activities()]
+    with database.connect() as conn:
+        known.extend(dict(json.loads(row[0]), id=row[1]) for row in
+                     conn.execute("SELECT detail, activity_id FROM phone_runs"))
+    imported = skipped = invalid = 0
+    for filename, stream in files:
+        try:
+            if not filename.lower().endswith(SUPPORTED_SUFFIXES):
+                raise ValueError
+            if filename.lower().endswith(".gz"):
+                with gzip.GzipFile(fileobj=stream, mode="rb") as compressed:
+                    content = compressed.read(limit + 1)
+            else:
+                content = stream.read(limit + 1)
+            if len(content) > limit:
+                raise ValueError
+            identity = -int(hashlib.sha256(content).hexdigest()[:13], 16) - 1
+            parsed = _parse_activity_file(filename, content, {
+                "id": identity, "name": "Imported run", "_import_source": "run_file"})
+            detail = parsed.detail
+            if filename.lower().endswith((".gpx", ".gpx.gz")) and detail.get("type") in (None, "", "9"):
+                detail.update(type="Run", sport_type="Run")
+            start = _parse_datetime(detail.get("start_date"))
+            distance = detail.get("distance") or 0
+            if (not start or start.year < 2026 or detail.get("sport_type") not in RUN_TYPES
+                    or not 0 < distance <= 500000 or not 0 < (detail.get("elapsed_time") or 0) <= 86400):
+                raise ValueError
+            json.dumps([detail, parsed.streams, parsed.laps], allow_nan=False)
+        except Exception:
+            invalid += 1
+            continue
+        if any(old["id"] == identity or overlap(old, detail) for old in known):
+            skipped += 1
+            continue
+        database.upsert_activity(detail, parsed.streams, parsed.laps)
+        known.append(detail)
+        imported += 1
+    if invalid == len(files):
+        raise ValueError("No supported runs found. Choose timed FIT, GPX or TCX runs from 2026 onward, up to 8 MiB each.")
+    from app.workflow import Workflow
+    Workflow(database).imported("strava")
+    return dict(activities_imported=imported, activities_updated=0, activities_skipped=skipped,
+                invalid=invalid, **export_from_database(settings, database))
+
+
 def import_strava_zip(
     zip_path: str | Path, settings: Settings, database: Database
 ) -> dict[str, Any]:
@@ -680,6 +765,9 @@ def import_strava_zip(
             if parsed.detail.get("id") is None:
                 source = repr(sorted(parsed.detail.items())).encode("utf-8")
                 parsed.detail["id"] = _stable_id(parsed.detail["start_date"], source)
+            if not _reconcile_file(database, parsed.detail, existing_ids):
+                skipped += 1
+                continue
             database.upsert_activity(parsed.detail, parsed.streams, parsed.laps)
             if int(parsed.detail["id"]) in existing_ids:
                 updated += 1
@@ -709,6 +797,9 @@ def import_strava_zip(
                     or date_value.year < 2026
                     or parsed.detail.get("sport_type") not in RUN_TYPES
                 ):
+                    skipped += 1
+                    continue
+                if not _reconcile_file(database, parsed.detail, existing_ids):
                     skipped += 1
                     continue
                 database.upsert_activity(parsed.detail, parsed.streams, parsed.laps)

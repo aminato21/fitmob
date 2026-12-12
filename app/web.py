@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
@@ -31,7 +31,8 @@ from app.analysis import (
     pace_text,
     safe_div,
 )
-from app.offline_import import import_strava_zip
+from app.offline_import import import_strava_zip, import_run_files
+from app.security import require_csrf
 from app.health_import import import_apple_health_zip
 from app.sync import export_from_database
 
@@ -465,6 +466,22 @@ def import_page(request: Request):
             error=None,
         ),
     )
+
+
+@router.post("/import/runs", dependencies=[Depends(require_csrf)])
+def import_runs(request: Request, tracks: list[UploadFile] = File(...)):
+    settings, database = _state(request)
+    result = error = None
+    try:
+        result = import_run_files([(item.filename or "", item.file) for item in tracks],
+                                  settings, database)
+    except ValueError as exc:
+        error = str(exc)
+    finally:
+        for item in tracks:
+            item.file.close()
+    return templates.TemplateResponse(request=request, name="import.html",
+        context=_base(request, "import", result=result, health_result=None, error=error))
 
 
 @router.post("/import")

@@ -10,6 +10,13 @@ from app.config import Settings
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS phone_pairing (
+    id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT NOT NULL, last_received TEXT
+);
+CREATE TABLE IF NOT EXISTS phone_runs (
+    fingerprint TEXT PRIMARY KEY, activity_id INTEGER NOT NULL REFERENCES activities(id),
+    detail TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS oauth_tokens (
     athlete_id INTEGER PRIMARY KEY,
     access_token TEXT NOT NULL,
@@ -272,8 +279,13 @@ class Database:
         detail: dict[str, Any],
         streams: dict[str, Any] | None,
         laps: list[dict[str, Any]] | None,
+        *, connection: sqlite3.Connection | None = None,
     ) -> None:
-        with self.connect() as conn:
+        if connection is None:
+            with self.connect() as conn:
+                self.upsert_activity(detail, streams, laps, connection=conn)
+        else:
+            conn = connection
             conn.execute(
                 """
                 INSERT INTO activities(
@@ -321,6 +333,12 @@ class Database:
                     json.dumps(laps, ensure_ascii=False) if laps is not None else None,
                 ),
             )
+
+    def phone_selection_pinned(self, activity_id: int) -> bool:
+        with self.connect() as conn:
+            return bool(conn.execute(
+                "SELECT 1 FROM phone_runs WHERE activity_id=? AND pinned=1", (activity_id,)
+            ).fetchone())
 
     def activity_ids(self) -> set[int]:
         with self.connect() as conn:

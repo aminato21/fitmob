@@ -1,0 +1,234 @@
+"""Receive only running summaries from an owner-paired Pulse Commit installation."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import secrets
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from starlette.concurrency import run_in_threadpool
+
+from app.security import require_csrf
+from app.web import templates, _base
+from app.workflow import now
+
+phone_router = APIRouter()
+PHONE_PATH = "/sync/pulse"
+MAX_BODY = 1024 * 1024
+
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def timestamp(value):
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def overlap(left, right):
+    # Two recordings must cover at least 80% of the shorter effort.
+    a = timestamp(left.get("start_date") or left["start_date_local"])
+    b = timestamp(right.get("start_date") or right["start_date_local"])
+    x = left.get("elapsed_time") or left.get("moving_time") or 0
+    y = right.get("elapsed_time") or right.get("moving_time") or 0
+    delta = (b - a).total_seconds()
+    return a == b or (min(x, y) > 0 and abs(delta) <= 300
+                      and min(x, delta + y) - max(0, delta) >= 0.8 * min(x, y))
+
+
+def numeric(value, limit):
+    if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= limit:
+        raise ValueError
+    return value
+
+
+def summaries(event):
+    if event["schema_version"] != "1.0" or event["event_type"] != "daily_export":
+        raise ValueError
+    summary = event["summary"]
+    workouts = summary["workouts"]
+    if not isinstance(workouts, list) or len(workouts) > 100:
+        raise ValueError
+    zone = ZoneInfo(summary["timezone"])
+    for workout in workouts:
+        if workout["type"] not in {"outdoor_run", "indoor_run", "running"}:
+            continue
+        start = timestamp(workout["start_date"])
+        end = timestamp(workout["end_date"])
+        local = start.astimezone(zone)
+        if local.year < 2026:
+            continue
+        if end > datetime.now(timezone.utc):
+            raise ValueError
+        elapsed = round(numeric((end - start).total_seconds(), 86400))
+        duration = workout.get("duration_seconds")
+        if duration is None and workout.get("duration_minutes"):
+            duration = 60 * numeric(workout["duration_minutes"], 1440)
+        distance = workout.get("distance_meters")
+        if distance is None and workout.get("distance_km"):
+            distance = 1000 * numeric(workout["distance_km"], 500)
+        if not distance or not elapsed:
+            continue
+        uid = workout["id"]
+        if not isinstance(uid, str) or not 1 <= len(uid) <= 128:
+            raise ValueError
+        moving = min(elapsed, max(1, round(numeric(duration, elapsed + 60)))) if duration else None
+        distance = numeric(distance, 500000)
+        detail = dict(name="Apple Health run", type="Run", sport_type="Run",
+                      start_date=start.isoformat(), start_date_local=local.isoformat(),
+                      elapsed_time=elapsed, moving_time=moving, distance=distance,
+                      average_speed=distance / moving if moving else None,
+                      _import_source="phone")
+        for key, field in (("avg_hr", "average_heartrate"), ("max_hr", "max_heartrate")):
+            if workout.get(key) is not None:
+                detail[field] = numeric(workout[key], 300)
+        yield digest(uid), detail
+
+
+def choose(db, conn, identity):
+    candidates = [(json.loads(row["detail"]), row["pinned"], row["fingerprint"])
+                  for row in conn.execute("SELECT * FROM phone_runs WHERE activity_id=?", (identity,))]
+    longest = max(d["elapsed_time"] for d, _, _ in candidates)
+    def rank(item):
+        d, pinned, fingerprint = item
+        return (pinned, d["elapsed_time"] >= longest * .95 and bool(d.get("average_heartrate")),
+                d["elapsed_time"], d["distance"], fingerprint)
+    best, _, selected = max(candidates, key=rank)
+    db.upsert_activity(dict(best, id=identity, _selected=selected), None, None, connection=conn)
+
+
+def save(db, token_hash, records):
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("UPDATE phone_pairing SET last_received=? WHERE token_hash=?",
+                            (now(), token_hash)).rowcount:
+            raise HTTPException(401)
+        if not records:
+            return 0
+        existing = {row["id"]: json.loads(row["detail_json"]) for row in
+                    conn.execute("SELECT id, detail_json FROM activities")}
+        changed = set()
+        for fingerprint, detail in records:
+            row = conn.execute("SELECT activity_id,detail FROM phone_runs WHERE fingerprint=?",
+                               (fingerprint,)).fetchone()
+            if row and json.loads(row["detail"]) == detail:
+                continue
+            matches = ([row["activity_id"]] if row else
+                       [i for i, old in existing.items() if overlap(old, detail)])
+            if len(matches) > 1:
+                continue
+            if matches:
+                identity = matches[0]
+                if existing[identity].get("_import_source") != "phone":
+                    continue  # Never replace a detailed file with a daily summary.
+            else:
+                identity = -int(fingerprint[:13], 16) - 1
+                if identity in existing:
+                    raise HTTPException(409)
+                db.upsert_activity(dict(detail, id=identity), None, None, connection=conn)
+            conn.execute("""INSERT INTO phone_runs(fingerprint,activity_id,detail) VALUES(?,?,?)
+                            ON CONFLICT(fingerprint) DO UPDATE SET detail=excluded.detail""",
+                         (fingerprint, identity, json.dumps(detail)))
+            existing[identity] = detail
+            changed.add(identity)
+        for identity in changed:
+            choose(db, conn, identity)
+        if changed:
+            conn.execute("INSERT INTO import_events(source,created_at) VALUES('phone',?)", (now(),))
+        return len(changed)
+
+
+@phone_router.post(PHONE_PATH, include_in_schema=False)
+async def receive(request: Request):
+    db = request.app.state.database
+    auth = request.headers.get("authorization", "")
+    scheme, _, token = auth.partition(" ")
+    if scheme.lower() != "bearer" or len(token) != 43:
+        raise HTTPException(401)
+    if not request.app.state.settings.auth_enabled:
+        raise HTTPException(401)
+    token_hash = digest(token)
+    with db.connect() as conn:
+        row = conn.execute("SELECT token_hash FROM phone_pairing WHERE id=1").fetchone()
+        if not row or not secrets.compare_digest(row[0], token_hash):
+            raise HTTPException(401)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_BODY:
+            raise HTTPException(413)
+        body.extend(chunk)
+    try:
+        event = json.loads(body)
+        if event["event_type"] == "test" and event["schema_version"] == "1.0":
+            return {"ok": True}
+        records = list(summaries(event))
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError, ZoneInfoNotFoundError):
+        raise HTTPException(422, "Invalid Pulse Commit daily export") from None
+    await run_in_threadpool(save, db, token_hash, records)
+    return {"ok": True}
+
+
+def page(request, token=None):
+    db = request.app.state.database
+    groups = {}
+    with db.connect() as conn:
+        pair = conn.execute("SELECT last_received FROM phone_pairing").fetchone()
+        for row in conn.execute("""SELECT p.*, a.detail_json FROM phone_runs p
+                   JOIN activities a ON a.id=p.activity_id WHERE p.activity_id IN
+                   (SELECT activity_id FROM phone_runs GROUP BY activity_id HAVING count(*)>1)
+                   ORDER BY a.start_date_local DESC"""):
+            current = json.loads(row["detail_json"])
+            if current.get("_import_source") == "phone":
+                groups.setdefault(row["activity_id"], []).append(dict(
+                    json.loads(row["detail"]), fingerprint=row["fingerprint"],
+                    selected=current["_selected"] == row["fingerprint"]))
+    return templates.TemplateResponse(request=request, name="phone.html",
+        context=_base(request, "import", paired=pair, token=token, groups=groups,
+                      endpoint=str(request.url_for("receive").replace(scheme="https")),
+                      can_pair=request.app.state.settings.auth_enabled and db.user_count() > 0))
+
+
+@phone_router.get("/import/phone")
+def phone(request: Request):
+    return page(request)
+
+
+@phone_router.post("/import/phone/pair", dependencies=[Depends(require_csrf)])
+def pair_phone(request: Request):
+    db = request.app.state.database
+    if not request.app.state.settings.auth_enabled or not db.user_count():
+        raise HTTPException(403, "Set up the owner login first.")
+    token = secrets.token_urlsafe(32)
+    with db.connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO phone_pairing(id,token_hash) VALUES(1,?)", (digest(token),))
+    return page(request, token)
+
+
+@phone_router.post("/import/phone/disconnect", dependencies=[Depends(require_csrf)])
+def disconnect(request: Request):
+    with request.app.state.database.connect() as conn:
+        conn.execute("DELETE FROM phone_pairing")
+    return RedirectResponse("/import/phone", status_code=303)
+
+
+@phone_router.post("/import/phone/select/{fingerprint}", dependencies=[Depends(require_csrf)])
+def select(request: Request, fingerprint: str):
+    db = request.app.state.database
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""SELECT p.activity_id, a.detail_json FROM phone_runs p
+                            JOIN activities a ON a.id=p.activity_id WHERE fingerprint=?""",
+                           (fingerprint,)).fetchone()
+        if not row or json.loads(row["detail_json"]).get("_import_source") != "phone":
+            raise HTTPException(409)
+        conn.execute("UPDATE phone_runs SET pinned=(fingerprint=?) WHERE activity_id=?",
+                     (fingerprint, row[0]))
+        choose(db, conn, row[0])
+    return RedirectResponse("/import/phone", status_code=303)

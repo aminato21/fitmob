@@ -3,8 +3,10 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+FREE_TIER_MODEL = "gemini-4-hydrogen"
 
 
 class Settings(BaseSettings):
@@ -20,7 +22,8 @@ class Settings(BaseSettings):
     strava_export_distance_unit: str = "km"
 
     ai_provider: str = "none"
-    gemini_api_key: str = ""
+    gemini_api_key: str = Field(default="", repr=False, exclude=True)
+    gemini_free_api_key: str = Field(default="", repr=False, exclude=True)
     ai_model: str = "gemini-3.5-flash"
     ai_user_context: str = (
         "Beginner run/walk runner; prioritize consistency and injury prevention."
@@ -41,6 +44,15 @@ class Settings(BaseSettings):
     sudden_volume_ratio: float = 1.3
     sudden_volume_min_increase_km: float = 5.0
     max_hard_sessions_7d: int = 2
+
+    @model_validator(mode="after")
+    def select_gemini_key(self) -> "Settings":
+        # Use only a key the owner has verified in AI Studio. A successful
+        # model catalog lookup does not indicate which billing tier applies.
+        if self.gemini_free_api_key.strip():
+            self.gemini_api_key = self.gemini_free_api_key.strip()
+            self.ai_model = FREE_TIER_MODEL
+        return self
 
     @field_validator("hr_zone_bounds", mode="before")
     @classmethod

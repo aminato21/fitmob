@@ -93,7 +93,7 @@ async def answer_question(settings, database, store, conversation_id, transport=
                     system_prompt=CHAT_PROMPT, response_schema=CoachReply.model_json_schema(),
                 )
                 response.raise_for_status()
-                text = response.json()['candidates'][0]['content']['parts'][0]['text']
+                text = provider.answer_text(response)
                 reply = CoachReply.model_validate_json(text)
         except Exception:
             # Never expose credentials, request URLs or raw provider bodies.
